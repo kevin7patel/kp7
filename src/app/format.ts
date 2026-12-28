@@ -29,7 +29,7 @@ export function dueLabel(t: Task, today: string, tz: string): string | null {
   if (day === today) base = 'Today';
   else if (day === addDays(today, -1)) base = 'Yesterday';
   else if (day === addDays(today, 1)) base = 'Tomorrow';
-  else base = new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  else base = shortDay(day);
   return time ? `${base} ${time}` : base;
 }
 

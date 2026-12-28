@@ -1,12 +1,12 @@
 import { dashboardConfig } from '../../config/dashboard.config';
 import { addDays, daysBetween, dayKey, dayRange, hourInTz } from '../shared/dates';
 import type { MetricValue, Task } from '../shared/types';
-import { metric, missing, sourceLabel, type MetricContext } from './context';
+import { dayStreak, metric, missing, sourceLabel, type MetricContext } from './context';
 
 export type Bucket = 'overdue' | 'today' | 'afternoon' | 'tonight';
 
 /** Active workload: not done, and not on a deferred list (Later / Project). */
-const isOpen = (t: Task) => t.statusGroup !== null && t.statusGroup !== 'done' && !t.deferred;
+export const isOpen = (t: Task) => t.statusGroup !== null && t.statusGroup !== 'done' && !t.deferred;
 const dueDay = (t: Task, tz: string) => (t.due ? dayKey(t.due, tz) : null);
 
 export function hasStatus(ctx: MetricContext): boolean {
@@ -20,7 +20,7 @@ export function openTasks(ctx: MetricContext): Task[] {
   return ctx.e.tasks.filter(isOpen);
 }
 
-export function bucketOf(t: Task, ctx: MetricContext): Bucket | null {
+function bucketOf(t: Task, ctx: MetricContext): Bucket | null {
   if (!isOpen(t)) return null;
   const d = dueDay(t, ctx.tz);
   if (!d) return null;
@@ -109,7 +109,7 @@ export function upcoming(ctx: MetricContext, days = 7): Task[] {
     .sort((a, b) => (a.due ?? '').localeCompare(b.due ?? ''));
 }
 
-export function completedOn(ctx: MetricContext): Map<string, Task[]> {
+function completedOn(ctx: MetricContext): Map<string, Task[]> {
   const map = new Map<string, Task[]>();
   for (const t of ctx.e.tasks) {
     if (t.statusGroup !== 'done' || !t.completedAt) continue;
@@ -126,10 +126,17 @@ export function recentlyCompleted(ctx: MetricContext, limit = 8): Task[] {
     .slice(0, limit);
 }
 
-export function statusCounts(tasks: Task[]): { label: string; count: number }[] {
+function countBy<T>(items: T[], keyOf: (item: T) => string): [string, number][] {
   const m = new Map<string, number>();
-  for (const t of tasks) m.set(t.status ?? 'No status', (m.get(t.status ?? 'No status') ?? 0) + 1);
-  return [...m.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+  for (const item of items) {
+    const k = keyOf(item);
+    m.set(k, (m.get(k) ?? 0) + 1);
+  }
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+export function statusCounts(tasks: Task[]): { label: string; count: number }[] {
+  return countBy(tasks, (t) => t.status ?? 'No status').map(([label, count]) => ({ label, count }));
 }
 
 export function priorityCounts(tasks: Task[]): { label: string; count: number }[] {
@@ -149,9 +156,7 @@ export function topThree(ctx: MetricContext): Task[] {
 }
 
 export function areaCounts(tasks: Task[]): { area: string; count: number }[] {
-  const m = new Map<string, number>();
-  for (const t of tasks) m.set(t.area, (m.get(t.area) ?? 0) + 1);
-  return [...m.entries()].map(([area, count]) => ({ area, count })).sort((a, b) => b.count - a.count);
+  return countBy(tasks, (t) => t.area).map(([area, count]) => ({ area, count }));
 }
 
 export function taskMetrics(ctx: MetricContext): Record<string, MetricValue> {
@@ -227,9 +232,9 @@ export function taskMetrics(ctx: MetricContext): Record<string, MetricValue> {
         });
 
   out['tasks.highPriority'] =
-    ctx.taskFields.priority === 'notion'
-      ? metric(ctx, { id: 'tasks.highPriority', label: 'Top priority open', value: open.filter((t) => t.priorityRank === 1).length, unit: 'tasks', period: 'now', source: sourceLabel(ctx, db, ['priority']), calculation: 'Active tasks with the highest Priority option (e.g. P1 · High).' })
-      : missing(ctx, { id: 'tasks.highPriority', label: 'Top priority open', unit: 'tasks', period: 'now', source: sourceLabel(ctx, db), calculation: 'Active tasks with the highest priority.', note: 'No Priority property readable.' });
+    statusOk && ctx.taskFields.priority === 'notion'
+      ? metric(ctx, { id: 'tasks.highPriority', label: 'Top priority open', value: open.filter((t) => t.priorityRank === 1).length, unit: 'tasks', period: 'now', source: sourceLabel(ctx, db, ['status', 'priority']), calculation: 'Active tasks with the highest Priority option (e.g. P1 · High).' })
+      : missing(ctx, { id: 'tasks.highPriority', label: 'Top priority open', unit: 'tasks', period: 'now', source: sourceLabel(ctx, db), calculation: 'Active tasks with the highest priority.', note: statusOk ? 'No Priority property readable.' : noStatus });
 
   out['tasks.blocked'] = statusOk && ctx.taskFields.blocked !== 'unavailable'
     ? metric(ctx, { id: 'tasks.blocked', label: 'Blockers', value: open.filter((t) => t.blocked).length, unit: 'items', period: 'now', source: sourceLabel(ctx, db, ['status', 'blocked']), calculation: 'Open tasks with a Blocked status or checkbox.' })
@@ -312,8 +317,7 @@ export function taskMetrics(ctx: MetricContext): Record<string, MetricValue> {
           note: !statusOk ? noStatus : !completionOk ? noCompletion : !dueOk ? noDue : 'Nothing completed or due in the last 7 days.',
         });
 
-  let streak = 0;
-  for (let k = done.has(ctx.today) ? ctx.today : addDays(ctx.today, -1); done.has(k); k = addDays(k, -1)) streak++;
+  const streak = dayStreak(ctx.today, (k) => done.has(k));
   out['tasks.streak'] = completionOk
     ? metric(ctx, { id: 'tasks.streak', label: 'Completion streak', value: streak, unit: 'days', period: 'current', source: sourceLabel(ctx, db, ['status', 'completedAt']), calculation: 'Consecutive days (ending today or yesterday) with at least one completed task.' })
     : missing(ctx, { id: 'tasks.streak', label: 'Completion streak', unit: 'days', period: 'current', source: sourceLabel(ctx, db), calculation: 'Consecutive days with a completion.', note: statusOk ? noCompletion : noStatus });
@@ -324,9 +328,9 @@ export function taskMetrics(ctx: MetricContext): Record<string, MetricValue> {
     : missing(ctx, { id: 'tasks.doneNow', label: 'Marked done', unit: 'tasks', period: 'current state', source: sourceLabel(ctx, db), calculation: 'Tasks marked Done.', note: noStatus });
   const deferredCount = ctx.e.tasks.filter((t) => t.deferred && t.statusGroup !== 'done').length;
   out['tasks.deferred'] =
-    ctx.taskFields.list === 'notion' && ctx.source.kind !== 'notion-mcp-snapshot'
-      ? metric(ctx, { id: 'tasks.deferred', label: 'Deferred', value: deferredCount, unit: 'tasks', period: 'now', source: sourceLabel(ctx, db, ['list']), calculation: 'Open tasks on deferred lists (Later / Project), kept out of the active workload.', quality: 'real' })
-      : missing(ctx, { id: 'tasks.deferred', label: 'Deferred', unit: 'tasks', period: 'now', source: sourceLabel(ctx, db), calculation: 'Open tasks on deferred lists.', note: ctx.source.kind === 'notion-mcp-snapshot' ? 'The snapshot covers the All active view only; deferred (Later / Project) tasks were not captured.' : 'No List property readable.' });
+    statusOk && ctx.taskFields.list === 'notion' && ctx.source.kind !== 'notion-mcp-snapshot'
+      ? metric(ctx, { id: 'tasks.deferred', label: 'Deferred', value: deferredCount, unit: 'tasks', period: 'now', source: sourceLabel(ctx, db, ['status', 'list']), calculation: 'Open tasks on deferred lists (Later / Project), kept out of the active workload.', quality: 'real' })
+      : missing(ctx, { id: 'tasks.deferred', label: 'Deferred', unit: 'tasks', period: 'now', source: sourceLabel(ctx, db), calculation: 'Open tasks on deferred lists.', note: !statusOk ? noStatus : ctx.source.kind === 'notion-mcp-snapshot' ? 'The snapshot covers the All active view only; deferred (Later / Project) tasks were not captured.' : 'No List property readable.' });
 
   return out;
 }

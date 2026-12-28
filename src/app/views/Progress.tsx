@@ -1,11 +1,13 @@
 import { dashboardConfig } from '../../../config/dashboard.config';
 import type { DashboardModel } from '../../metrics';
+import type { AreaFilter } from '../App';
 import { Columns, DotStrip, Heatmap, Meter, Ring } from '../components/charts';
 import { Icon } from '../components/Icon';
 import { Card, EmptyState, ProvenanceChip, SectionTitle, StatTile } from '../components/ui';
-import { DOMAIN_COLOR, fmtDay } from '../format';
+import { DOMAIN_COLOR, fmtDay, shortDay } from '../format';
+import { AreaSeg } from './Today';
 
-export function Progress({ model }: { model: DashboardModel }) {
+export function Progress({ model, area, setArea }: { model: DashboardModel; area: AreaFilter; setArea: (a: AreaFilter) => void }) {
   const m = model.metrics;
   const done = m['tasks.done7d']!;
   const rate = m['tasks.completionRate7d']!;
@@ -19,6 +21,9 @@ export function Progress({ model }: { model: DashboardModel }) {
         <div>
           <h2>Progress</h2>
           <p>Evidence of consistency — streaks count real days; missed days stay visible.</p>
+        </div>
+        <div className="hero-controls">
+          <AreaSeg area={area} setArea={setArea} />
         </div>
       </div>
 
@@ -126,14 +131,14 @@ export function Progress({ model }: { model: DashboardModel }) {
               {workouts.note}
             </EmptyState>
           ) : (
-            <Columns series={workouts.series} color={DOMAIN_COLOR.fitness} label="Workouts per week" format={(v) => `${v} sessions`} target={workouts.target} xLabel={(d) => `wk ${fmtDay(d).replace(/^\w+, /, '')}`} />
+            <Columns series={workouts.series} color={DOMAIN_COLOR.fitness} label="Workouts per week" format={(v) => `${v} sessions`} target={workouts.target} xLabel={(d) => `wk ${shortDay(d)}`} />
           )}
         </Card>
         <Card className="span-6" title="Recent personal records" icon="trophy">
           {model.prs.length ? (
             <div className="list">
-              {model.prs.map((p) => (
-                <div className="row" key={`${p.exercise}-${p.date}`}>
+              {model.prs.map((p, i) => (
+                <div className="row" key={`${p.exercise}-${p.date}-${i}`}>
                   <span className="title">
                     {p.exercise}
                     <small>

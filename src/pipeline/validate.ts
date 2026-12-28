@@ -2,7 +2,7 @@
  * VALIDATE: structural checks on the raw bundle before normalization.
  * Bad rows are dropped with a warning instead of failing the whole sync.
  */
-import type { RawBundle } from './sources/types';
+import { compactId, type RawBundle } from './sources/types';
 
 export interface ValidateResult {
   bundle: RawBundle;
@@ -25,7 +25,7 @@ export function validate(bundle: RawBundle): ValidateResult {
         dropped++;
         return false;
       }
-      const key = row.id.replace(/-/g, '');
+      const key = compactId(row.id);
       if (seen.has(key)) {
         dropped++;
         warnings.push(`${ds.title}: duplicate row ${row.id} dropped`);

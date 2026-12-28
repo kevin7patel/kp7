@@ -6,7 +6,7 @@
  * KP7_MODE=encrypted|none simulates the hosted (encrypted) and disconnected states.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
@@ -57,11 +57,38 @@ function middleware(root: string) {
         return;
       }
       syncing = true;
+      const startedAt = Date.now();
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/pipeline/run.ts'], { cwd: root, env: process.env, stdio: 'inherit' });
-      child.on('exit', () => {
+      let responded = false;
+      const finish = (statusCode: number, body: Buffer | string) => {
+        if (responded) return;
+        responded = true;
         syncing = false;
+        res.statusCode = statusCode;
+        res.end(body);
+      };
+      child.on('error', (err) => {
+        finish(500, JSON.stringify({ ok: false, error: { code: 'spawn_error', message: err.message } }));
+      });
+      child.on('exit', (code, signal) => {
         const status = join(root, '.data', 'status.json');
-        res.end(existsSync(status) ? readFileSync(status) : JSON.stringify({ ok: false, error: { message: 'No status written' } }));
+        if (code !== 0) {
+          if (existsSync(status) && statSync(status).mtimeMs >= startedAt) {
+            try {
+              const raw = readFileSync(status);
+              const parsed = JSON.parse(raw.toString('utf8')) as { ok?: boolean };
+              if (parsed.ok === false) {
+                finish(500, raw);
+                return;
+              }
+            } catch {
+              /* fall through to generic sync_failed error */
+            }
+          }
+          finish(500, JSON.stringify({ ok: false, error: { code: 'sync_failed', message: `Sync exited with ${signal ? `signal ${signal}` : `code ${code}`}` } }));
+          return;
+        }
+        finish(200, existsSync(status) ? readFileSync(status) : JSON.stringify({ ok: false, error: { message: 'No status written' } }));
       });
       return;
     }

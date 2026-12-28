@@ -1,6 +1,13 @@
 import { daysBetween, dayKey } from '../shared/dates';
-import type { Goal, MetricValue, Project } from '../shared/types';
+import type { Goal, MetricValue, Project, StatusGroup } from '../shared/types';
 import { mean, metric, missing, sourceLabel, type MetricContext } from './context';
+
+const daysUntil = (ctx: MetricContext, date: string | null) => (date ? daysBetween(ctx.today, dayKey(date, ctx.tz)) : null);
+
+const doneLastByDaysLeft = (
+  a: { statusGroup: StatusGroup | null; daysLeft: number | null },
+  b: { statusGroup: StatusGroup | null; daysLeft: number | null },
+) => (a.statusGroup === 'done' ? 1 : 0) - (b.statusGroup === 'done' ? 1 : 0) || (a.daysLeft ?? 9e9) - (b.daysLeft ?? 9e9);
 
 export interface GoalView {
   goal: Goal;
@@ -13,10 +20,10 @@ export function personalGoals(ctx: MetricContext): GoalView[] {
     .filter((g) => !g.isTemplate)
     .map((g) => ({
       goal: g,
-      daysLeft: g.due ? daysBetween(ctx.today, dayKey(g.due, ctx.tz)) : null,
+      daysLeft: daysUntil(ctx, g.due),
       remaining: g.target != null && g.current != null ? g.target - g.current : null,
     }))
-    .sort((a, b) => (a.goal.statusGroup === 'done' ? 1 : 0) - (b.goal.statusGroup === 'done' ? 1 : 0) || (a.daysLeft ?? 9e9) - (b.daysLeft ?? 9e9));
+    .sort((a, b) => doneLastByDaysLeft({ statusGroup: a.goal.statusGroup, daysLeft: a.daysLeft }, { statusGroup: b.goal.statusGroup, daysLeft: b.daysLeft }));
 }
 
 export function goalMetrics(ctx: MetricContext): Record<string, MetricValue> {
@@ -67,13 +74,12 @@ export function projectList(ctx: MetricContext): ProjectView[] {
   return ctx.e.projects
     .map((p) => ({
       project: p,
-      daysLeft: p.targetDate ? daysBetween(ctx.today, dayKey(p.targetDate, ctx.tz)) : null,
+      daysLeft: daysUntil(ctx, p.targetDate),
       ratio: p.linkedTasks && p.linkedTasks.total > 0 ? p.linkedTasks.done / p.linkedTasks.total : null,
     }))
     .sort(
       (a, b) =>
-        (a.project.statusGroup === 'done' ? 1 : 0) - (b.project.statusGroup === 'done' ? 1 : 0) ||
-        (a.daysLeft ?? 9e9) - (b.daysLeft ?? 9e9) ||
+        doneLastByDaysLeft({ statusGroup: a.project.statusGroup, daysLeft: a.daysLeft }, { statusGroup: b.project.statusGroup, daysLeft: b.daysLeft }) ||
         a.project.title.localeCompare(b.project.title),
     );
 }
@@ -96,8 +102,9 @@ export function projectMetrics(ctx: MetricContext): Record<string, MetricValue> 
   out['projects.active'] = statusKnown
     ? metric(ctx, { id: 'projects.active', label: 'Active projects', value: active.length, unit: 'projects', period: 'now', source: src(['status']), calculation: 'Projects whose Status is not Done.', quality: 'real', note: `${ctx.e.projects.length} projects in total.` })
     : missing(ctx, { id: 'projects.active', label: 'Active projects', unit: 'projects', period: 'now', source: src([]), calculation: 'Projects not in a done status.', note: 'Projects have no Status property.' });
+  const dated = active.filter((p) => p.targetDate).length;
   out['projects.dated'] = ctx.demo || ctx.fieldNames.project?.targetDate
-    ? metric(ctx, { id: 'projects.dated', label: 'With target date', value: active.filter((p) => p.targetDate).length, unit: 'projects', ratio: active.length ? active.filter((p) => p.targetDate).length / active.length : null, period: 'now', source: src(['targetDate']), calculation: 'Active projects with a Target date set.', quality: 'real', note: undatedNote(active.filter((p) => !p.targetDate).length) })
+    ? metric(ctx, { id: 'projects.dated', label: 'With target date', value: dated, unit: 'projects', ratio: active.length ? dated / active.length : null, period: 'now', source: src(['targetDate']), calculation: 'Active projects with a Target date set.', quality: 'real', note: undatedNote(active.length - dated) })
     : missing(ctx, { id: 'projects.dated', label: 'With target date', unit: 'projects', period: 'now', source: src([]), calculation: 'Active projects with a Target date.', note: 'Projects have no Target date property.' });
   return out;
 }

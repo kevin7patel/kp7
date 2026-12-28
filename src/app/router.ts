@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 
-export const ROUTES = ['today', 'tasks', 'progress', 'body', 'goals', 'sources', 'settings'] as const;
+const ROUTES = ['today', 'tasks', 'progress', 'body', 'goals', 'sources', 'settings'] as const;
 export type Route = (typeof ROUTES)[number];
 export type BodyTab = 'fitness' | 'nutrition' | 'health';
 
-export interface Location {
+interface Location {
   route: Route;
   tab: BodyTab;
 }
 
 /** Hash routes (work on any static host / subpath): #/today, #/body/nutrition, #/fitness … */
-export function parseHash(hash: string): Location {
+function parseHash(hash: string): Location {
   const [a, b] = hash.replace(/^#\/?/, '').split(/[/?]/);
   if (a === 'fitness' || a === 'nutrition' || a === 'health') return { route: 'body', tab: a };
   const route = (ROUTES as readonly string[]).includes(a ?? '') ? (a as Route) : 'today';

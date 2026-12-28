@@ -6,9 +6,9 @@
  * Snapshots live in gitignored .data/ and must never be committed.
  */
 import { readFile } from 'node:fs/promises';
-import type { EntityKind } from '../../../config/notion.config';
+import { notionConfig, type EntityKind } from '../../../config/notion.config';
 import type { DocRef, Fact } from '../../shared/types';
-import type { NotionPropertySchema, NotionValue, RawBundle, RawDataSource, RawRow, SourceAdapter } from './types';
+import { notionUrl, type NotionPropertySchema, type NotionValue, type RawBundle, type RawDataSource, type RawRow, type SourceAdapter } from './types';
 
 interface SnapshotPage {
   id: string;
@@ -75,14 +75,19 @@ function structuredSource(ds: SnapshotDataSource): RawDataSource {
   const schema: Record<string, NotionPropertySchema> = {};
   for (const [name, def] of Object.entries(ds.schema)) {
     const options = def.options?.map((o) => ({ id: o, name: o }));
-    schema[name] = { name, type: def.type, ...(options && def.type === 'select' ? { select: { options } } : {}) };
+    schema[name] = {
+      name,
+      type: def.type,
+      ...(options && def.type === 'select' ? { select: { options } } : {}),
+      ...(options && def.type === 'multi_select' ? { multi_select: { options } } : {}),
+      ...(options && def.type === 'status' ? { status: { options, groups: [] } } : {}),
+    };
   }
   return {
     databaseId: ds.databaseId,
     dataSourceId: ds.dataSourceId,
     title: ds.title,
     entity: ds.entity as EntityKind,
-    origin: 'configured',
     schema,
     rows: ds.rows.map((r) => ({
       id: r.id,
@@ -96,7 +101,25 @@ function structuredSource(ds: SnapshotDataSource): RawDataSource {
 }
 
 const TITLE_SCHEMA: Record<string, NotionPropertySchema> = { Name: { name: 'Name', type: 'title' } };
-const notionUrl = (id: string) => `https://www.notion.so/${id.replace(/-/g, '')}`;
+
+function goalsDataSource(goals: SnapshotPage[]): RawDataSource {
+  const configured = notionConfig.databases.find((d) => d.entity === 'goal');
+  return {
+    databaseId: configured?.id ?? 'goals',
+    dataSourceId: null,
+    title: configured?.name ?? 'Goals Tracker',
+    entity: 'goal',
+    schema: TITLE_SCHEMA,
+    rows: goals.map((g) => ({
+      id: g.id,
+      url: notionUrl(g.id),
+      createdAt: null,
+      lastEditedAt: g.lastEditedAt,
+      properties: { Name: { type: 'title', title: [{ plain_text: g.title }] } },
+      parentTitle: null,
+    })),
+  };
+}
 
 /** Which configured database a page path belongs to, and the parent row title if nested. */
 type SnapshotDb = NonNullable<SnapshotFile['databases']>[number];
@@ -126,28 +149,17 @@ export class McpSnapshotSource implements SourceAdapter {
   async load(): Promise<RawBundle> {
     const snap = JSON.parse(await readFile(this.file, 'utf8')) as SnapshotFile;
     const common = {
-      documents: snap.documents.map((d) => ({ ...d, url: d.url ?? notionUrl(d.id) })),
+      documents: snap.documents.map((d) => ({ id: d.id, title: d.title, url: d.url ?? notionUrl(d.id), kind: d.kind })),
       facts: snap.facts.map(({ sourceId, ...f }) => ({ ...f, sourceUrl: notionUrl(sourceId), capturedAt: snap.capturedAt })),
       errors: [],
     };
 
     if (snap.dataSources) {
       const dataSources = snap.dataSources.map(structuredSource);
-      if (snap.goals?.length) {
-        dataSources.push({
-          databaseId: '32d38b58768580eb878ac592696f61f3',
-          dataSourceId: null,
-          title: 'Goals Tracker',
-          entity: 'goal',
-          origin: 'configured',
-          schema: TITLE_SCHEMA,
-          rows: snap.goals.map((g) => ({ id: g.id, url: notionUrl(g.id), createdAt: null, lastEditedAt: g.lastEditedAt, properties: { Name: { type: 'title', title: [{ plain_text: g.title }] } }, parentTitle: null })),
-        });
-      }
+      if (snap.goals?.length) dataSources.push(goalsDataSource(snap.goals));
       return {
         source: { kind: 'notion-mcp-snapshot', label: `Notion snapshot via ${snap.capturedBy} (structured, not live)`, capturedAt: snap.capturedAt, coverage: snap.coverage, notes: snap.limits },
         dataSources,
-        unmapped: [],
         ...common,
       };
     }
@@ -176,21 +188,22 @@ export class McpSnapshotSource implements SourceAdapter {
         dataSourceId: null,
         title: db.title,
         entity: db.entity as EntityKind,
-        origin: 'configured' as const,
         schema: TITLE_SCHEMA,
         rows: byDb.get(db.id) ?? [],
       }));
+    if (snap.goals?.length && !dataSources.some((d) => d.entity === 'goal' && d.rows.length > 0)) {
+      dataSources.push(goalsDataSource(snap.goals));
+    }
 
     return {
       source: {
         kind: 'notion-mcp-snapshot',
-        label: 'Notion snapshot via Claude (metadata only)',
+        label: `Notion snapshot via ${snap.capturedBy} (metadata only)`,
         capturedAt: snap.capturedAt,
         coverage: 'metadata-only',
         notes: snap.limits,
       },
       dataSources,
-      unmapped: databases.filter((d) => !['task', 'project', 'goal'].includes(d.entity)).map((d) => ({ id: d.id, title: d.title })),
       ...common,
     };
   }

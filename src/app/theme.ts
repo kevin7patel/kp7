@@ -1,26 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 import { KEYS, store } from './data/storage';
 
-export type ThemePref = 'system' | 'light' | 'dark';
+type ThemePref = 'system' | 'light' | 'dark';
 
-const META = { light: '#f3f2ee', dark: '#0a0b0c' };
+const META = { light: '#eef1f4', dark: '#07090c' };
+
+function readThemePref(): ThemePref {
+  const raw = store.get(KEYS.theme);
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+}
 
 function resolved(pref: ThemePref): 'light' | 'dark' {
   if (pref !== 'system') return pref;
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-/** Applies the preference to <html data-theme> (the inline script in index.html does this before first paint). */
-export function applyTheme(pref: ThemePref) {
-  const root = document.documentElement;
-  if (pref === 'system') root.removeAttribute('data-theme');
-  else root.setAttribute('data-theme', pref);
-  const color = META[resolved(pref)];
+/** Applies the resolved theme to <html data-theme> (the inline script in index.html does this before first paint). */
+function applyTheme(pref: ThemePref) {
+  const mode = resolved(pref);
+  document.documentElement.dataset.theme = mode;
+  const color = META[mode];
   document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', color));
 }
 
 export function useTheme() {
-  const [pref, setPref] = useState<ThemePref>(() => (store.get(KEYS.theme) as ThemePref) || 'system');
+  const [pref, setPref] = useState<ThemePref>(readThemePref);
   const [mode, setMode] = useState<'light' | 'dark'>(() => resolved(pref));
 
   useEffect(() => {

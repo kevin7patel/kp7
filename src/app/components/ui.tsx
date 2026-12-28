@@ -78,9 +78,9 @@ export function ProvenanceChip({ m }: { m: Pick<MetricValue, 'label' | 'quality'
   );
 }
 
-export function StatTile({ m, color, icon, spark = false, compact = false, className = '', format }: { m: MetricValue; color: string; icon?: string; spark?: boolean; compact?: boolean; className?: string; format?: (v: number) => string }) {
+export function StatTile({ m, color, icon, spark = false, compact = false, className = '' }: { m: MetricValue; color: string; icon?: string; spark?: boolean; compact?: boolean; className?: string }) {
   const missing = m.quality === 'missing';
-  const shown = missing ? '—' : (m.display ?? (m.value != null ? (format ? format(m.value) : fmtNum(m.value)) : '—'));
+  const shown = missing ? '—' : (m.display ?? (m.value != null ? fmtNum(m.value) : '—'));
   const showUnit = !missing && !m.display && m.value != null && m.unit && !['tasks', 'items'].includes(m.unit);
   const d = m.delta;
   return (
@@ -207,17 +207,16 @@ export function TaskRow({ t, today, tz, reason, rank, showArea = true, showStatu
 }
 
 /** A Notion project: status, area, outcome, target date and (when tasks link to it) completion. */
-export function ProjectRow({ p, daysLeft, ratio, color, compact = false }: { p: Project; daysLeft: number | null; ratio: number | null; color: string; compact?: boolean }) {
+export function ProjectRow({ p, daysLeft, ratio, color }: { p: Project; daysLeft: number | null; ratio: number | null; color: string }) {
   const status = p.statusGroup ? STATUS_META[p.statusGroup] : null;
   const Title = p.url ? 'a' : 'span';
   const target = p.targetDate ? `${shortDay(p.targetDate)}${daysLeft != null && p.statusGroup !== 'done' ? (daysLeft >= 0 ? ` · ${daysLeft}d left` : ` · ${-daysLeft}d past`) : ''}` : 'No target date';
-  const sub = compact ? [areaLabel(p.area), p.targetDate ? target : null].filter(Boolean).join(' · ') : p.outcome;
   return (
     <div className="row project">
       <Title className="title" {...(p.url ? { href: p.url, target: '_blank', rel: 'noreferrer' } : {})} title={p.title}>
         {p.title}
-        {sub && <small>{sub}</small>}
-        {!compact && ratio != null && p.linkedTasks && (
+        {p.outcome && <small>{p.outcome}</small>}
+        {ratio != null && p.linkedTasks && (
           <span className="p-meter">
             <Meter ratio={ratio} color={color} label={`${p.title}: ${p.linkedTasks.done} of ${p.linkedTasks.total} linked tasks done`} />
             <span className="num">
@@ -227,8 +226,8 @@ export function ProjectRow({ p, daysLeft, ratio, color, compact = false }: { p: 
         )}
       </Title>
       <span className="meta">
-        {!compact && <span className="tag">{areaLabel(p.area)}</span>}
-        {!compact && <span className={`pill num${p.targetDate ? '' : ' muted'}`}>{target}</span>}
+        <span className="tag">{areaLabel(p.area)}</span>
+        <span className={`pill num${p.targetDate ? '' : ' muted'}`}>{target}</span>
         {(status || p.status) && (
           <span className="pill">
             {status && <span className="d" style={{ background: status.color }} />}
@@ -240,12 +239,11 @@ export function ProjectRow({ p, daysLeft, ratio, color, compact = false }: { p: 
   );
 }
 
-export function SectionTitle({ title, hint, right }: { title: string; hint?: string; right?: ReactNode }) {
+export function SectionTitle({ title, hint }: { title: string; hint?: string }) {
   return (
     <div className="section-title">
       <h2>{title}</h2>
       {hint && <span className="hint">{hint}</span>}
-      {right && <span style={{ marginLeft: 'auto' }}>{right}</span>}
     </div>
   );
 }

@@ -19,7 +19,6 @@ export interface DashState {
   status: LoadStatus;
   payload: DashboardPayload | null;
   mode: 'plain' | 'encrypted' | 'demo' | null;
-  fetchedAt: number | null;
   offline: boolean;
   lastRun: RunInfo | null;
   syncing: boolean;
@@ -27,7 +26,7 @@ export interface DashState {
 }
 
 export function useDashboard() {
-  const [state, setState] = useState<DashState>({ status: 'loading', payload: null, mode: null, fetchedAt: null, offline: false, lastRun: null, syncing: false, message: null });
+  const [state, setState] = useState<DashState>({ status: 'loading', payload: null, mode: null, offline: false, lastRun: null, syncing: false, message: null });
   const [demo, setDemoState] = useState(() => store.get(KEYS.demo) === '1' || new URLSearchParams(location.search).has('demo'));
   const fetchedAtRef = useRef<number | null>(null);
   const modeRef = useRef<'plain' | 'encrypted' | null>(null);
@@ -42,9 +41,8 @@ export function useDashboard() {
         modeRef.current = null;
         hasPayloadRef.current = false;
         lastHmacRef.current = null;
-        const now = Date.now();
-        setState((s) => ({ ...s, status: 'ready', payload: demoPayload(new Date(), deviceTimezone()), mode: 'demo', fetchedAt: now, offline: false }));
-        fetchedAtRef.current = now;
+        setState((s) => ({ ...s, status: 'ready', payload: demoPayload(new Date(), deviceTimezone()), mode: 'demo', offline: false }));
+        fetchedAtRef.current = Date.now();
         return;
       }
       if (!opts.silent) setState((s) => ({ ...s, status: s.payload ? s.status : 'loading' }));
@@ -59,16 +57,14 @@ export function useDashboard() {
           modeRef.current = 'plain';
           hasPayloadRef.current = true;
           lastHmacRef.current = null;
-          const now = Date.now();
-          fetchedAtRef.current = now;
-          setState((s) => ({ ...s, status: 'ready', payload: res.data, mode: 'plain', fetchedAt: now, offline: res.fromCache }));
+          fetchedAtRef.current = Date.now();
+          setState((s) => ({ ...s, status: 'ready', payload: res.data, mode: 'plain', offline: res.fromCache }));
           return;
         }
 
         if (res.kind === 'unchanged') {
-          const now = Date.now();
-          fetchedAtRef.current = now;
-          setState((s) => ({ ...s, fetchedAt: now, offline: res.fromCache }));
+          fetchedAtRef.current = Date.now();
+          setState((s) => ({ ...s, offline: res.fromCache }));
           latestRun(store.get(KEYS.ghToken))
             .then((lastRun) => setState((s) => ({ ...s, lastRun })))
             .catch(() => undefined);
@@ -79,7 +75,7 @@ export function useDashboard() {
           modeRef.current = null;
           hasPayloadRef.current = false;
           lastHmacRef.current = null;
-          setState((s) => ({ ...s, status: 'disconnected', payload: null, mode: null }));
+          setState((s) => ({ ...s, status: 'disconnected', payload: null, mode: null, offline: false }));
           return;
         }
 
@@ -88,7 +84,7 @@ export function useDashboard() {
         if (!key) {
           hasPayloadRef.current = false;
           lastHmacRef.current = null;
-          setState((s) => ({ ...s, status: 'locked', payload: null, mode: 'encrypted' }));
+          setState((s) => ({ ...s, status: 'locked', payload: null, mode: 'encrypted', offline: false }));
           return;
         }
         const payload = await decryptJson<DashboardPayload>(res.data, key);
@@ -106,9 +102,8 @@ export function useDashboard() {
         } else {
           lastHmacRef.current = null;
         }
-        const now = Date.now();
-        fetchedAtRef.current = now;
-        setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', fetchedAt: now, offline: res.fromCache }));
+        fetchedAtRef.current = Date.now();
+        setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', offline: res.fromCache }));
         latestRun(store.get(KEYS.ghToken))
           .then((lastRun) => setState((s) => ({ ...s, lastRun })))
           .catch(() => undefined);
@@ -168,7 +163,12 @@ export function useDashboard() {
           setState((s) => ({
             ...s,
             lastRun: run ?? s.lastRun,
-            message: run?.conclusion === 'success' ? { kind: 'info', text: 'Synced from Notion just now.' } : { kind: 'error', text: run ? `Sync run ${run.conclusion}. See GitHub Actions for details.` : 'Sync is still running — data will refresh automatically.' },
+            message:
+              run?.conclusion === 'success'
+                ? { kind: 'info', text: 'Synced from Notion just now.' }
+                : run
+                  ? { kind: 'error', text: `Sync run ${run.conclusion}. See GitHub Actions for details.` }
+                  : { kind: 'info', text: 'Sync is still running — data will refresh automatically.' },
           }));
         } else {
           await load({ silent: true });

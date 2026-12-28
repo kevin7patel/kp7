@@ -48,7 +48,7 @@ describe('Notion property readers', () => {
     expect(readDate({ type: 'date', date: { start: '2026-10-02T09:00:00.000-05:00', end: null } })).toMatchObject({ hasTime: true });
     expect(readDate({ type: 'date', date: null })).toBeNull();
   });
-  it('resolves fields by type and name, honouring pins and avoiding double assignment', () => {
+  it('resolves fields by type and name, honouring pins over earlier regexes and avoiding double assignment', () => {
     const schema = {
       Name: { name: 'Name', type: 'title' },
       'Completed date': { name: 'Completed date', type: 'date' },
@@ -61,6 +61,31 @@ describe('Notion property readers', () => {
     expect(r.due).toBe('Do Date');
     expect(r.completedAt).toBe('Completed date');
     expect(resolveField(schema, { types: ['date'], property: 'Missing' })).toBeNull();
+
+    // Explicit pin wins even when an earlier regex-matching field could otherwise claim the column.
+    const pinned = resolveFields(
+      {
+        'Target Date': { name: 'Target Date', type: 'date' },
+        'Other Date': { name: 'Other Date', type: 'date' },
+      },
+      {
+        generic: { types: ['date'], names: [/date/i] },
+        pinnedTarget: { types: ['date'], property: 'Target Date' },
+      },
+    );
+    expect(pinned.pinnedTarget).toBe('Target Date');
+    expect(pinned.generic).toBe('Other Date');
+
+    // Double-assignment prevention: a single matching property is never assigned to two fields.
+    const single = resolveFields(
+      { 'Due Date': { name: 'Due Date', type: 'date' } },
+      {
+        first: { types: ['date'], names: [/date/i] },
+        second: { types: ['date'], names: [/due/i] },
+      },
+    );
+    expect(single.first).toBe('Due Date');
+    expect(single.second).toBeNull();
   });
   it('groups statuses', () => {
     expect(statusGroupFor('Done', null)).toBe('done');

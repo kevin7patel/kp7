@@ -2,7 +2,7 @@
 //   node scripts/screenshots.mjs [baseUrl] [--demo] [--routes=today,tasks] [--out=.artifacts/screenshots/x] [--viewports=desktop-1440,phone-390] [--jobs=4]
 // Checks per page: console errors, horizontal overflow, and writes a screenshot.
 // Viewport/theme combinations run in parallel. Animations are fast-forwarded to their end state instead of waited out.
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright-core';
 
@@ -27,7 +27,10 @@ const viewports = [
   { name: 'narrow-375', width: 375, height: 667, mobile: true },
 ].filter((v) => !only || only.includes(v.name));
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+const executablePath =
+  process.env.CHROMIUM_PATH ||
+  ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'].find((p) => existsSync(p));
+const browser = await chromium.launch(executablePath ? { executablePath } : {});
 /** Data loaded and fonts ready; entrance motion and count-ups (which start a frame later) jumped to their end state. */
 async function settle(page) {
   await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 10_000 });

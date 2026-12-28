@@ -15,7 +15,7 @@ const subtle = (): SubtleCrypto => {
   return c.subtle;
 };
 
-export function bytesToB64url(bytes: Uint8Array): string {
+function bytesToB64url(bytes: Uint8Array): string {
   let bin = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -24,7 +24,7 @@ export function bytesToB64url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
+function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
   const norm = s.trim().replace(/-/g, '+').replace(/_/g, '/');
   const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
   const bin = atob(norm + pad);
@@ -95,8 +95,8 @@ export async function decryptJson<T>(env: EncryptedEnvelope, keyB64: string): Pr
   if ((env.v !== 1 && env.v !== 2) || env.alg !== 'AES-256-GCM') {
     throw new DecryptError('Unsupported payload format');
   }
-  const key = await importAesKey(keyB64);
   try {
+    const key = await importAesKey(keyB64);
     const decrypted = await subtle().decrypt(
       { name: 'AES-GCM', iv: b64urlToBytes(env.iv) },
       key,

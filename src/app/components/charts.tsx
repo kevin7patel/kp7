@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { HeatCell } from '../../metrics';
+import { shortDay } from '../format';
 
 function useWidth<T extends HTMLElement>(fallback = 300) {
   const ref = useRef<T>(null);
@@ -13,8 +14,6 @@ function useWidth<T extends HTMLElement>(fallback = 300) {
   }, []);
   return [ref, w] as const;
 }
-
-const shortDate = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 /* ---------------- Ring ---------------- */
 export function Ring({ ratio, size = 96, stroke = 9, color, children, label }: { ratio: number | null; size?: number; stroke?: number; color: string; children?: ReactNode; label: string }) {
@@ -54,14 +53,12 @@ export function Sparkline({
   series,
   color,
   height = 44,
-  area = true,
   format = (v) => String(v),
   label,
 }: {
   series: { date: string; value: number | null }[];
   color: string;
   height?: number;
-  area?: boolean;
   format?: (v: number) => string;
   label: string;
 }) {
@@ -106,7 +103,7 @@ export function Sparkline({
       aria-label={`${label}: latest ${format(vals[vals.length - 1]!)}`}
     >
       <svg width={w} height={height} viewBox={`0 0 ${w} ${height}`}>
-        {area && areaPath && <path d={areaPath} fill={color} opacity={0.1} />}
+        {areaPath && <path d={areaPath} fill={color} opacity={0.1} />}
         {segs.map((d, i) => (
           <path key={i} d={d} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         ))}
@@ -121,7 +118,7 @@ export function Sparkline({
       {hp && (
         <div className="tip" style={{ left: x(hp.i), top: hp.value != null ? y(hp.value) : height / 2 }}>
           {hp.value != null ? format(hp.value) : 'No data'}
-          <small>{shortDate(hp.date)}</small>
+          <small>{shortDay(hp.date)}</small>
         </div>
       )}
     </div>
@@ -135,7 +132,7 @@ export function Columns({
   height = 120,
   format = (v) => String(v),
   label,
-  xLabel = shortDate,
+  xLabel = shortDay,
   target,
 }: {
   series: { date: string; value: number | null }[];
@@ -162,7 +159,14 @@ export function Columns({
         {series.map((s, i) => {
           const cx = slot * i + slot / 2;
           const v = s.value;
-          if (v == null) return <rect key={s.date} x={cx - bw / 2} y={plotH - 2} width={bw} height={2} fill="var(--grid)" />;
+          if (v == null) {
+            return (
+              <g key={s.date} onMouseEnter={() => setHover(i)}>
+                <rect x={slot * i} y={0} width={slot} height={plotH} fill="transparent" />
+                <rect x={cx - bw / 2} y={plotH - 2} width={bw} height={2} fill="var(--grid)" />
+              </g>
+            );
+          }
           const top = y(v);
           const h = plotH - top;
           const r = Math.min(4, bw / 2, h);
@@ -269,7 +273,7 @@ export function DotStrip({ series, color, label }: { series: { date: string; val
   return (
     <div className="dots" role="img" aria-label={`${label}: done ${done} of ${recorded} recorded days`} style={{ ['--dot' as string]: color }}>
       {series.map((s) => (
-        <span key={s.date} className={s.value == null ? 'none' : s.value ? 'on' : ''} title={`${shortDate(s.date)}: ${s.value == null ? 'no record' : s.value ? 'done' : 'missed'}`} />
+        <span key={s.date} className={s.value == null ? 'none' : s.value ? 'on' : ''} title={`${shortDay(s.date)}: ${s.value == null ? 'no record' : s.value ? 'done' : 'missed'}`} />
       ))}
     </div>
   );

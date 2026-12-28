@@ -2,7 +2,7 @@
 // Network is intercepted, so no real data or GitHub access is needed.
 //   npx tsx scripts/make-fixtures.ts && node scripts/states.mjs [baseUrl] [--jobs=12]
 // Every scenario has its own browser context and mostly waits, so they run in parallel; results print in file order.
-import { readFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright-core';
 
@@ -21,7 +21,10 @@ const hoursAgo = (h) => new Date(Date.now() - h * 3600_000).toISOString();
 const withCaptured = (iso) => ({ ...live, source: { ...live.source, capturedAt: iso } });
 const runs = (conclusion, updated) => ({ workflow_runs: [{ id: 1, status: 'completed', conclusion, updated_at: updated, created_at: updated, html_url: 'https://github.com/kevin7patel/kp7/actions/runs/1', event: 'schedule' }] });
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+const executablePath =
+  process.env.CHROMIUM_PATH ||
+  ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'].find((p) => existsSync(p));
+const browser = await chromium.launch(executablePath ? { executablePath } : {});
 const queue = [];
 const scenario = (name, spec) => queue.push(() => runScenario(name, spec));
 
@@ -242,6 +245,10 @@ scenario('area-filter', {
 // Real service worker + real preview server: load online, go offline, refresh → cached data, honestly labelled.
 queue.push(async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: 'America/Chicago' });
+  const swPlain = withCaptured(hoursAgo(0.1));
+  await ctx.route('**/data/dashboard.json*', (r) => r.fulfill(json(swPlain)));
+  await ctx.route('**/data/dashboard.enc.json*', (r) => r.fulfill(notFound));
+  await ctx.route('https://api.github.com/**', (r) => r.fulfill(json({ workflow_runs: [] })));
   const page = await ctx.newPage();
   const failures = [];
   await page.goto(base + '#/today', { waitUntil: 'networkidle' });
@@ -250,6 +257,9 @@ queue.push(async () => {
   });
   await page.reload({ waitUntil: 'networkidle' }); // now controlled by the SW, which caches data
   await page.waitForTimeout(500);
+  await ctx.unroute('**/data/dashboard.json*');
+  await ctx.unroute('**/data/dashboard.enc.json*');
+  await ctx.unroute('https://api.github.com/**');
   await ctx.setOffline(true);
   await page.getByRole('button', { name: 'Sync now' }).click();
   await page.waitForTimeout(1200);

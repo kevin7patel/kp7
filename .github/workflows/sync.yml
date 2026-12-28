@@ -26,40 +26,31 @@ jobs:
       group: gh-pages-branch
       cancel-in-progress: false
     outputs:
-      changed: ${{ steps.publish.outputs.changed }}
       deploy: ${{ steps.live.outputs.deploy }}
     steps:
       - name: Check configuration
-        id: cfg
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           DASHBOARD_KEY: ${{ secrets.DASHBOARD_KEY }}
         run: |
           if [ -z "$NOTION_TOKEN" ] || [ -z "$DASHBOARD_KEY" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "### Notion sync not configured" >> "$GITHUB_STEP_SUMMARY"
             echo "Add the NOTION_TOKEN and DASHBOARD_KEY repository secrets (see docs/setup.md). No sync ran." >> "$GITHUB_STEP_SUMMARY"
             echo "::error::Notion sync needs the NOTION_TOKEN and DASHBOARD_KEY repository secrets."
             exit 1
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/checkout@v5
-        if: steps.cfg.outputs.configured == 'true'
       - uses: actions/setup-node@v5
-        if: steps.cfg.outputs.configured == 'true'
         with:
           node-version: 22
 
       - name: Restore previous content hash
-        if: steps.cfg.outputs.configured == 'true'
         run: |
           mkdir -p .data/publish
           git fetch --depth 1 origin gh-pages 2>/dev/null && git show origin/gh-pages:data/content.hmac > .data/publish/content.hmac 2>/dev/null || rm -f .data/publish/content.hmac
 
       - name: Sync from Notion
-        if: steps.cfg.outputs.configured == 'true'
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           DASHBOARD_KEY: ${{ secrets.DASHBOARD_KEY }}
@@ -67,7 +58,6 @@ jobs:
 
       - name: Publish encrypted payload (only if content changed)
         id: publish
-        if: steps.cfg.outputs.configured == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -84,13 +74,12 @@ jobs:
       # gh-pages branch (e.g. an earlier deploy was cancelled after its branch push).
       - name: Is the live site current?
         id: live
-        if: steps.cfg.outputs.configured == 'true'
         run: |
           if [ "${{ steps.publish.outputs.changed }}" = "true" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
             echo "- live site check skipped (content changed) · deploying: true" >> "$GITHUB_STEP_SUMMARY"
           else
-            branch=$(git show origin/gh-pages:data/content.hmac 2>/dev/null | tr -d '[:space:]')
+            branch=$(git show origin/gh-pages:data/content.hmac 2>/dev/null | tr -d '[:space:]' || true)
             site=$(curl -fsSL --max-time 20 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/content.hmac?t=$(date +%s)" 2>/dev/null | tr -d '[:space:]' || true)
             if [ -z "$site" ] || [ "$branch" != "$site" ]; then deploy=true; else deploy=false; fi
             echo "deploy=$deploy" >> "$GITHUB_OUTPUT"

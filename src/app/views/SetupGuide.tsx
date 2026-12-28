@@ -19,9 +19,15 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
 export function SetupGuide({ dash, onKeyCreated }: { dash: ReturnType<typeof useDashboard>; onKeyCreated: () => void }) {
   const [notice, setNotice] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [generatedKey, setGeneratedKey] = useState<string | null>(null);
-  const key = store.get(KEYS.dataKey) ?? generatedKey;
+  const [generatedKey, setGeneratedKey] = useState<{ value: string; persisted: boolean } | null>(null);
   const { state } = dash;
+  const storedKey = store.get(KEYS.dataKey);
+  const activeGenerated =
+    generatedKey && state.status !== 'badkey' && (!generatedKey.persisted || storedKey === generatedKey.value)
+      ? generatedKey.value
+      : null;
+  const key = state.status === 'badkey' ? null : (storedKey ?? activeGenerated);
+  const isCreatedHere = key !== null && key === activeGenerated;
   const live = state.mode === 'encrypted' && state.payload?.source.kind === 'notion-api';
   const locked = state.status === 'locked' || state.status === 'badkey';
 
@@ -35,7 +41,7 @@ export function SetupGuide({ dash, onKeyCreated }: { dash: ReturnType<typeof use
   }
 
   return (
-    <Card title="Set up your Command Center" icon="bolt" className="setup-guide">
+    <Card title="Set up your Command Center" icon="bolt">
       <div className="setup-intro">
         <p>One place for your hotel and personal tasks, projects, food log and training. Your records stay in Notion. This setup uses free GitHub Pages and a read-only Notion connection.</p>
         <span className={`pill ${live ? 'good' : ''}`}>{live ? 'Live Notion data loaded' : locked ? 'Published data needs your private key' : 'Live connection not verified yet'}</span>
@@ -65,9 +71,10 @@ export function SetupGuide({ dash, onKeyCreated }: { dash: ReturnType<typeof use
             {!key && !locked && <button className="btn primary" disabled={state.status === 'loading'} onClick={() => {
               const nextKey = generateKey();
               dash.setKey(nextKey);
-              setGeneratedKey(nextKey);
+              const persisted = store.get(KEYS.dataKey) === nextKey;
+              setGeneratedKey({ value: nextKey, persisted });
               onKeyCreated();
-              setNotice(store.get(KEYS.dataKey) ? 'Dashboard key created on this device. Copy it to GitHub and save your unlock link.' : 'This browser cannot save the key. Copy it to GitHub and save your unlock link before closing this page.');
+              setNotice(persisted ? 'Dashboard key created on this device. Copy it to GitHub and save your unlock link.' : 'This browser cannot save the key. Copy it to GitHub and save your unlock link before closing this page.');
             }}><Icon name="key" size={15} />Generate dashboard key</button>}
             {key && <>
               <button className="btn" onClick={() => void copy(key, 'Dashboard key')}>Copy dashboard key</button>
@@ -76,7 +83,7 @@ export function SetupGuide({ dash, onKeyCreated }: { dash: ReturnType<typeof use
             <Link href={`${repository}/settings/secrets/actions`}>Open GitHub secrets</Link>
           </div>
           {key && <div className="setup-key">
-            <label className="tag" htmlFor="setup-dashboard-key">Dashboard key{generatedKey ? ' · created here' : ''}</label>
+            <label className="tag" htmlFor="setup-dashboard-key">Dashboard key{isCreatedHere ? ' · created here' : ''}</label>
             <div className="setup-actions">
               <input id="setup-dashboard-key" className="input mono" type={showKey ? 'text' : 'password'} value={key} readOnly autoComplete="off" spellCheck={false} />
               <button className="btn" aria-pressed={showKey} onClick={() => setShowKey(!showKey)}>{showKey ? 'Hide key' : 'Show key'}</button>

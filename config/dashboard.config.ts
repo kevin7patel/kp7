@@ -13,7 +13,6 @@ export interface AreaRule {
 }
 
 export const dashboardConfig = {
-  owner: 'Kevin',
   /** Pipeline timezone (the browser uses the device timezone for "today"). */
   timezone: (typeof process !== 'undefined' && process.env?.DASHBOARD_TIMEZONE) || 'America/Chicago',
 
@@ -23,7 +22,6 @@ export const dashboardConfig = {
   freshness: {
     /** Scheduled reconciliation runs every 30 minutes; flag as stale after this. */
     staleAfterMinutes: 90,
-    veryStaleAfterMinutes: 24 * 60,
   },
 
   refresh: {
@@ -72,7 +70,5 @@ export const dashboardConfig = {
   ],
 
   /** Heatmap / trend windows. */
-  windows: { heatmapWeeks: 12, trendDays: 28, healthDays: 30 },
+  windows: { heatmapWeeks: 12, healthDays: 30 },
 };
-
-export type DashboardConfig = typeof dashboardConfig;

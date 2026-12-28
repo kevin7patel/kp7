@@ -48,7 +48,6 @@ export interface Task {
   /** Explicit time-of-day bucket from Notion (e.g. "Afternoon"), if such a property exists. */
   timeBucket: string | null;
   area: string;
-  areaSource: FieldSource;
   parentId: string | null;
   parentTitle: string | null;
   projectIds: string[];
@@ -104,8 +103,6 @@ export interface DailyLog {
   id: string;
   date: string;
   checks: Record<string, boolean>;
-  win: string | null;
-  improvement: string | null;
   prov: Provenance;
 }
 
@@ -158,24 +155,10 @@ export interface HealthSample {
   prov: Provenance;
 }
 
-export interface Automation {
-  id: string;
-  name: string;
-  tool: string | null;
-  status: string | null;
-  canActExternally: boolean | null;
-  approvalRequired: boolean | null;
-  lastRun: string | null;
-  monthlyCost: number | null;
-  prov: Provenance;
-}
-
 export interface DocRef {
   id: string;
   title: string;
   url: string | null;
-  path: string | null;
-  lastEditedAt: string | null;
   kind: 'hub' | 'checklist' | 'plan' | 'reference' | 'database';
 }
 
@@ -250,7 +233,6 @@ export interface Entities {
   workouts: Workout[];
   nutrition: NutritionEntry[];
   health: HealthSample[];
-  automations: Automation[];
   documents: DocRef[];
 }
 

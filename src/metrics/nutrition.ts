@@ -3,13 +3,13 @@ import { addDays, dayRange } from '../shared/dates';
 import type { MetricValue, NutritionEntry } from '../shared/types';
 import { mean, metric, missing, round, sourceLabel, type MetricContext } from './context';
 
-type Key = 'calories' | 'protein' | 'carbs' | 'fat' | 'waterMl';
+type Key = 'calories' | 'protein' | 'waterMl';
 
-export function dailyTotals(entries: NutritionEntry[]): Map<string, Record<Key, number | null>> {
+function dailyTotals(entries: NutritionEntry[]): Map<string, Record<Key, number | null>> {
   const m = new Map<string, Record<Key, number | null>>();
   for (const e of entries) {
-    const t = m.get(e.date) ?? { calories: null, protein: null, carbs: null, fat: null, waterMl: null };
-    for (const k of ['calories', 'protein', 'carbs', 'fat', 'waterMl'] as Key[]) {
+    const t = m.get(e.date) ?? { calories: null, protein: null, waterMl: null };
+    for (const k of ['calories', 'protein', 'waterMl'] as Key[]) {
       if (e[k] != null) t[k] = (t[k] ?? 0) + e[k]!;
     }
     m.set(e.date, t);

@@ -38,6 +38,11 @@ const TABS: { route: Route; hash: string; label: string; icon: string }[] = [
 ];
 const TITLES: Record<Route, string> = { today: 'Today', tasks: 'Tasks', progress: 'Progress', body: 'Body', goals: 'Goals', sources: 'Sources', settings: 'Settings' };
 
+function readAreaFilter(): AreaFilter {
+  const raw = store.get(KEYS.area);
+  return raw === 'hotels' || raw === 'personal' || raw === 'all' ? raw : 'all';
+}
+
 function filterPayload(p: DashboardPayload, area: AreaFilter): DashboardPayload {
   if (area === 'all') return p;
   return { ...p, entities: { ...p.entities, tasks: p.entities.tasks.filter((t) => areaGroup(t.area) === area), projects: p.entities.projects.filter((x) => areaGroup(x.area) === area) } };
@@ -80,7 +85,7 @@ export function App() {
   const dash = useDashboard();
   const now = useMinuteClock();
   const tz = deviceTimezone();
-  const [area, setAreaState] = useState<AreaFilter>(() => (store.get(KEYS.area) as AreaFilter) || 'all');
+  const [area, setAreaState] = useState<AreaFilter>(readAreaFilter);
   const setArea = (a: AreaFilter) => {
     store.set(KEYS.area, a === 'all' ? null : a);
     setAreaState(a);
@@ -179,9 +184,9 @@ export function App() {
   else if (!state.payload || !model) content = <Gate state={state} dash={dash} />;
   else if (loc.route === 'sources') content = <Sources payload={state.payload} state={state} view={view} />;
   else if (loc.route === 'tasks') content = <Tasks model={model} area={area} setArea={setArea} />;
-  else if (loc.route === 'progress') content = <Progress model={model} />;
+  else if (loc.route === 'progress') content = <Progress model={model} area={area} setArea={setArea} />;
   else if (loc.route === 'body') content = <Body model={model} tab={loc.tab} facts={state.payload.facts} />;
-  else if (loc.route === 'goals') content = <Goals model={model} />;
+  else if (loc.route === 'goals') content = <Goals model={model} area={area} setArea={setArea} />;
   else content = <Today model={model} payload={state.payload} area={area} setArea={setArea} />;
 
   return (

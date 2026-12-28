@@ -4,11 +4,10 @@
  * Notion is absorbed here (or by a one-line config pin), never in the UI.
  */
 import { dashboardConfig } from '../../config/dashboard.config';
-import { notionConfig, type FieldSpec } from '../../config/notion.config';
+import { notionConfig, type EntityKind, type FieldSpec } from '../../config/notion.config';
 import { areaFromNotion, classifyArea } from '../shared/areas';
 import { dayKey } from '../shared/dates';
 import type {
-  Automation,
   DailyLog,
   Entities,
   FieldSource,
@@ -16,13 +15,15 @@ import type {
   HealthSample,
   NutritionEntry,
   Project,
+  Provenance,
   SchemaReport,
+  SourceKind,
   StatusGroup,
   Task,
   Workout,
 } from '../shared/types';
 import { readBool, readDate, readNames, readNumber, readRelationIds, readText, resolveFields, statusGroupName } from './sources/notionProps';
-import type { NotionValue, RawBundle, RawDataSource, RawRow } from './sources/types';
+import { compactId, type NotionValue, type RawBundle, type RawDataSource, type RawRow } from './sources/types';
 
 export interface NormalizeResult {
   entities: Entities;
@@ -33,7 +34,16 @@ export interface NormalizeResult {
   warnings: string[];
 }
 
-const fieldSpecs = { ...notionConfig.fields, training: notionConfig.fields.workout } as unknown as Record<string, Record<string, FieldSpec>>;
+const fieldSpecs: Partial<Record<EntityKind, Record<string, FieldSpec>>> = {
+  ...notionConfig.fields,
+  training: notionConfig.fields.workout,
+};
+
+const makeProv = (source: SourceKind, ds: RawDataSource, row: RawRow): Provenance => ({
+  source,
+  database: ds.title,
+  url: row.url ?? undefined,
+});
 
 export function statusGroupFor(status: string | null, notionGroup: string | null): StatusGroup | null {
   if (!status) return null;
@@ -49,7 +59,7 @@ export function statusGroupFor(status: string | null, notionGroup: string | null
   return 'todo';
 }
 
-export function priorityRankFor(priority: string | null): number | null {
+function priorityRankFor(priority: string | null): number | null {
   if (!priority) return null;
   return notionConfig.priorityRank.find((p) => p.match.test(priority))?.rank ?? null;
 }
@@ -62,13 +72,13 @@ function titleOf(row: RawRow, resolved: Record<string, string | null>): string {
   return readText(prop(row, resolved.title)) ?? 'Untitled';
 }
 
-function areaFor(row: RawRow, resolved: Record<string, string | null>, title: string): { area: string; source: FieldSource } {
+function areaFor(row: RawRow, resolved: Record<string, string | null>, title: string): string {
   if (resolved.area) {
     const value = readNames(prop(row, resolved.area))[0];
     // The database has an Area field: an empty value is unclassified, not a guess.
-    return value ? { area: areaFromNotion(value), source: 'notion' } : { area: 'unclassified', source: 'unavailable' };
+    return value ? areaFromNotion(value) : 'unclassified';
   }
-  return { area: classifyArea(title, row.parentTitle), source: 'derived' };
+  return classifyArea(title, row.parentTitle);
 }
 
 /** Priority rank from the select's own option order (first option = 1), else keyword rules. */
@@ -83,13 +93,16 @@ function rowDate(row: RawRow, resolved: Record<string, string | null>, tz: strin
   if (d) return dayKey(d.start, tz);
   const t = readText(prop(row, resolved.title));
   if (t && /^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
-  if (t && !Number.isNaN(Date.parse(t)) && /\d{4}/.test(t)) return dayKey(new Date(`${t} 12:00`), tz);
+  if (t && !Number.isNaN(Date.parse(t)) && /\d{4}/.test(t)) {
+    const candidate = /[T:]/.test(t) ? new Date(t) : new Date(`${t} 12:00`);
+    return dayKey(Number.isNaN(candidate.getTime()) ? new Date(t) : candidate, tz);
+  }
   return row.createdAt ? dayKey(row.createdAt, tz) : null;
 }
 
-function normalizeTasks(ds: RawDataSource, resolved: Record<string, string | null>): Task[] {
+function normalizeTasks(ds: RawDataSource, resolved: Record<string, string | null>, source: SourceKind): Task[] {
   const statusSchema = resolved.status ? ds.schema[resolved.status] : undefined;
-  const titleById = new Map(ds.rows.map((r) => [r.id.replace(/-/g, ''), titleOf(r, resolved)]));
+  const titleById = new Map(ds.rows.map((r) => [compactId(r.id), titleOf(r, resolved)]));
   const rank = priorityRanker(ds, resolved);
   const deferredLists = new Set(notionConfig.taskScope.deferredLists.map((l) => l.toLowerCase()));
   // "Waiting on Kevin" is only knowable from an explicit signal: a checkbox, or status options that name Kevin/decisions.
@@ -120,12 +133,19 @@ function normalizeTasks(ds: RawDataSource, resolved: Record<string, string | nul
 
     const parentIds = readRelationIds(prop(row, resolved.parent));
     const parentId = parentIds[0] ?? null;
-    const parentTitle = row.parentTitle ?? (parentId ? (titleById.get(parentId.replace(/-/g, '')) ?? null) : null);
+    const parentTitle = row.parentTitle ?? (parentId ? (titleById.get(compactId(parentId)) ?? null) : null);
     const priority = readText(prop(row, resolved.priority));
-    const { area, source: areaSource } = areaFor({ ...row, parentTitle }, resolved, title);
+    const area = areaFor({ ...row, parentTitle }, resolved, title);
     const list = readText(prop(row, resolved.list));
-    const top3Raw = readText(prop(row, resolved.top3));
-    const top3 = top3Raw && /^\d+$/.test(top3Raw.trim()) ? Number(top3Raw.trim()) : null;
+    const top3Prop = prop(row, resolved.top3);
+    const top3Num = readNumber(top3Prop);
+    const top3Raw = readText(top3Prop);
+    const top3 =
+      top3Num != null && Number.isInteger(top3Num)
+        ? top3Num
+        : top3Raw && /^\d+$/.test(top3Raw.trim())
+          ? Number(top3Raw.trim())
+          : null;
 
     return {
       id: row.id,
@@ -146,7 +166,6 @@ function normalizeTasks(ds: RawDataSource, resolved: Record<string, string | nul
       blocked,
       timeBucket: readText(prop(row, resolved.timeBucket)),
       area,
-      areaSource,
       parentId,
       parentTitle,
       projectIds: readRelationIds(prop(row, resolved.project)),
@@ -154,7 +173,7 @@ function normalizeTasks(ds: RawDataSource, resolved: Record<string, string | nul
       completedAtSource: completed ? 'notion' : 'unavailable',
       createdAt: row.createdAt,
       lastEditedAt: row.lastEditedAt,
-      prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
+      prov: makeProv(source, ds, row),
     } satisfies Task;
   });
 }
@@ -167,7 +186,7 @@ function excludeTestRows(ds: RawDataSource, resolved: Record<string, string | nu
   return { ds: { ...ds, rows }, excluded: ds.rows.length - rows.length };
 }
 
-function normalizeProjects(ds: RawDataSource, resolved: Record<string, string | null>): Project[] {
+function normalizeProjects(ds: RawDataSource, resolved: Record<string, string | null>, source: SourceKind): Project[] {
   const statusSchema = resolved.status ? ds.schema[resolved.status] : undefined;
   return ds.rows.map((row) => {
     const title = titleOf(row, resolved);
@@ -178,18 +197,18 @@ function normalizeProjects(ds: RawDataSource, resolved: Record<string, string | 
       url: row.url,
       status,
       statusGroup: statusGroupFor(status, statusGroupName(statusSchema, status)),
-      area: areaFor(row, resolved, title).area,
+      area: areaFor(row, resolved, title),
       outcome: readText(prop(row, resolved.outcome)),
       targetDate: readDate(prop(row, resolved.targetDate))?.start ?? null,
       linkedTasks: null,
       parentTitle: row.parentTitle,
       lastEditedAt: row.lastEditedAt,
-      prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
+      prov: makeProv(source, ds, row),
     };
   });
 }
 
-function normalizeGoals(ds: RawDataSource, resolved: Record<string, string | null>): Goal[] {
+function normalizeGoals(ds: RawDataSource, resolved: Record<string, string | null>, source: SourceKind): Goal[] {
   const statusSchema = resolved.status ? ds.schema[resolved.status] : undefined;
   const samples = new Set(notionConfig.templateSampleTitles.map((t) => t.toLowerCase()));
   return ds.rows.map((row) => {
@@ -226,16 +245,16 @@ function normalizeGoals(ds: RawDataSource, resolved: Record<string, string | nul
       progressSource,
       due: readDate(prop(row, resolved.due))?.start ?? null,
       priority: readText(prop(row, resolved.priority)),
-      area: areaFor(row, resolved, title).area,
+      area: areaFor(row, resolved, title),
       isTemplate: templateReason !== null,
       templateReason,
       lastEditedAt: row.lastEditedAt,
-      prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
+      prov: makeProv(source, ds, row),
     };
   });
 }
 
-function normalizeDailyLogs(ds: RawDataSource, resolved: Record<string, string | null>, tz: string): DailyLog[] {
+function normalizeDailyLogs(ds: RawDataSource, resolved: Record<string, string | null>, tz: string, source: SourceKind): DailyLog[] {
   const out: DailyLog[] = [];
   for (const row of ds.rows) {
     const date = rowDate(row, resolved, tz);
@@ -248,15 +267,13 @@ function normalizeDailyLogs(ds: RawDataSource, resolved: Record<string, string |
       id: row.id,
       date,
       checks,
-      win: readText(prop(row, resolved.win)),
-      improvement: readText(prop(row, resolved.improvement)),
-      prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
+      prov: makeProv(source, ds, row),
     });
   }
   return out;
 }
 
-function normalizeWorkouts(ds: RawDataSource, resolved: Record<string, string | null>, tz: string): Workout[] {
+function normalizeWorkouts(ds: RawDataSource, resolved: Record<string, string | null>, tz: string, source: SourceKind): Workout[] {
   const out: Workout[] = [];
   for (const row of ds.rows) {
     const date = rowDate(row, resolved, tz);
@@ -278,13 +295,13 @@ function normalizeWorkouts(ds: RawDataSource, resolved: Record<string, string | 
         ? [{ exercise: exercise ?? titleOf(row, resolved), sets, reps, weight, unit: resolved.weight && /kg/i.test(resolved.weight) ? 'kg' : 'lb' }]
         : [],
       url: row.url,
-      prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
+      prov: makeProv(source, ds, row),
     });
   }
   return out;
 }
 
-function normalizeNutrition(ds: RawDataSource, resolved: Record<string, string | null>, tz: string): NutritionEntry[] {
+function normalizeNutrition(ds: RawDataSource, resolved: Record<string, string | null>, tz: string, source: SourceKind): NutritionEntry[] {
   const out: NutritionEntry[] = [];
   for (const row of ds.rows) {
     const date = rowDate(row, resolved, tz);
@@ -307,7 +324,7 @@ function normalizeNutrition(ds: RawDataSource, resolved: Record<string, string |
       confidence: readText(prop(row, resolved.confidence)),
       totalSugar: readNumber(prop(row, resolved.totalSugar)),
       addedSugar: readNumber(prop(row, resolved.addedSugar)),
-      prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
+      prov: makeProv(source, ds, row),
     });
   }
   return out;
@@ -315,7 +332,7 @@ function normalizeNutrition(ds: RawDataSource, resolved: Record<string, string |
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 
-function normalizeHealth(ds: RawDataSource, resolved: Record<string, string | null>, tz: string): HealthSample[] {
+function normalizeHealth(ds: RawDataSource, resolved: Record<string, string | null>, tz: string, source: SourceKind): HealthSample[] {
   const out: HealthSample[] = [];
   for (const row of ds.rows) {
     const date = rowDate(row, resolved, tz);
@@ -333,28 +350,15 @@ function normalizeHealth(ds: RawDataSource, resolved: Record<string, string | nu
         label: rule?.label ?? name,
         value: n,
         unit,
-        prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
+        prov: makeProv(source, ds, row),
       });
     }
   }
   return out;
 }
 
-function normalizeAutomations(ds: RawDataSource, resolved: Record<string, string | null>): Automation[] {
-  return ds.rows.map((row) => ({
-    id: row.id,
-    name: titleOf(row, resolved),
-    tool: readText(prop(row, resolved.tool)),
-    status: readText(prop(row, resolved.status)),
-    canActExternally: readBool(prop(row, resolved.external)),
-    approvalRequired: readBool(prop(row, resolved.approval)),
-    lastRun: readDate(prop(row, resolved.lastRun))?.start ?? null,
-    monthlyCost: readNumber(prop(row, resolved.cost)),
-    prov: { source: 'none', database: ds.title, url: row.url ?? undefined },
-  }));
-}
-
 export function normalize(bundle: RawBundle, tz: string = dashboardConfig.timezone): NormalizeResult {
+  const source = bundle.source.kind;
   const entities: Entities = {
     tasks: [],
     projects: [],
@@ -363,7 +367,6 @@ export function normalize(bundle: RawBundle, tz: string = dashboardConfig.timezo
     workouts: [],
     nutrition: [],
     health: [],
-    automations: [],
     documents: bundle.documents,
   };
   const schema: SchemaReport[] = [];
@@ -390,36 +393,37 @@ export function normalize(bundle: RawBundle, tz: string = dashboardConfig.timezo
         const { ds: kept, excluded } = excludeTestRows(ds, resolved);
         excludedRows.task = (excludedRows.task ?? 0) + excluded;
         if (excluded) warnings.push(`${ds.title}: ${excluded} test row${excluded === 1 ? '' : 's'} excluded (Source = Test).`);
-        entities.tasks.push(...normalizeTasks(kept, resolved));
+        entities.tasks.push(...normalizeTasks(kept, resolved, source));
         break;
       }
       case 'project':
-        entities.projects.push(...normalizeProjects(ds, resolved));
+        entities.projects.push(...normalizeProjects(ds, resolved, source));
         break;
       case 'goal':
-        entities.goals.push(...normalizeGoals(ds, resolved));
+        entities.goals.push(...normalizeGoals(ds, resolved, source));
         break;
       case 'dailyLog':
-        entities.dailyLogs.push(...normalizeDailyLogs(ds, resolved, tz));
+        entities.dailyLogs.push(...normalizeDailyLogs(ds, resolved, tz, source));
         break;
       case 'workout':
-        entities.workouts.push(...normalizeWorkouts(ds, resolved, tz));
+        entities.workouts.push(...normalizeWorkouts(ds, resolved, tz, source));
         break;
       case 'training': {
         // This tracker also contains check-ins, measurements and milestones.
         // Their presence is not evidence that a workout happened.
-        const rows = ds.rows.filter((row) => readText(prop(row, resolved.type)) === 'Workout' && readDate(prop(row, resolved.date)) !== null);
-        entities.workouts.push(...normalizeWorkouts({ ...ds, rows }, resolved, tz));
+        const isWorkout = (row: RawRow) =>
+          readNames(prop(row, resolved.type))
+            .flatMap((s) => s.split(','))
+            .some((s) => s.trim() === 'Workout');
+        const rows = ds.rows.filter((row) => isWorkout(row) && readDate(prop(row, resolved.date)) !== null);
+        entities.workouts.push(...normalizeWorkouts({ ...ds, rows }, resolved, tz, source));
         break;
       }
       case 'nutrition':
-        entities.nutrition.push(...normalizeNutrition(ds, resolved, tz));
+        entities.nutrition.push(...normalizeNutrition(ds, resolved, tz, source));
         break;
       case 'health':
-        entities.health.push(...normalizeHealth(ds, resolved, tz));
-        break;
-      case 'automation':
-        entities.automations.push(...normalizeAutomations(ds, resolved));
+        entities.health.push(...normalizeHealth(ds, resolved, tz, source));
         break;
       default:
         break;
@@ -429,14 +433,10 @@ export function normalize(bundle: RawBundle, tz: string = dashboardConfig.timezo
   // Linked-task completion per project — only when tasks actually carry Project relations.
   if (entities.tasks.some((t) => t.projectIds.length)) {
     for (const p of entities.projects) {
-      const linked = entities.tasks.filter((t) => t.projectIds.some((id) => id.replace(/-/g, '') === p.id.replace(/-/g, '')));
+      const pid = compactId(p.id);
+      const linked = entities.tasks.filter((t) => t.projectIds.some((id) => compactId(id) === pid));
       p.linkedTasks = linked.length ? { total: linked.length, done: linked.filter((t) => t.statusGroup === 'done').length } : null;
     }
-  }
-
-  // Stamp provenance with the actual source kind.
-  for (const list of Object.values(entities) as { prov?: { source: string } }[][]) {
-    for (const item of list) if (item.prov) item.prov.source = bundle.source.kind;
   }
 
   const r = taskResolved ?? {};

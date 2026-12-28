@@ -30,12 +30,14 @@ export interface RawRow {
   parentTitle: string | null;
 }
 
+export const compactId = (id: string): string => id.replace(/-/g, '');
+export const notionUrl = (id: string): string => `https://www.notion.so/${compactId(id)}`;
+
 export interface RawDataSource {
   databaseId: string;
   dataSourceId: string | null;
   title: string;
   entity: EntityKind;
-  origin: 'configured' | 'discovered';
   schema: Record<string, NotionPropertySchema>;
   rows: RawRow[];
 }
@@ -46,8 +48,6 @@ export interface RawBundle {
   dataSources: RawDataSource[];
   documents: DocRef[];
   facts: Fact[];
-  /** Data sources visible to the integration that were not mapped to an entity. */
-  unmapped: { id: string; title: string }[];
   errors: string[];
 }
 
