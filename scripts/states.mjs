@@ -220,6 +220,40 @@ scenario('provenance-popover', {
   },
 });
 
+const manyTasks = Array.from({ length: 201 }, (_, i) => ({
+  ...live.entities.tasks[0],
+  id: `row-${i}`,
+  title: `Example task ${String(i).padStart(3, '0')}`,
+  url: `https://example.invalid/${i}`,
+  due: null,
+}));
+scenario('long-task-list', {
+  hash: '#/tasks',
+  plain: { ...live, entities: { ...live.entities, tasks: manyTasks } },
+  expect: {
+    'all task links are in the accessibility tree before scrolling': async (p) => {
+      const session = await p.context().newCDPSession(p);
+      const { nodes } = await session.send('Accessibility.getFullAXTree');
+      await session.detach();
+      return nodes.filter((n) => n.role?.value === 'link' && n.name?.value.startsWith('Example task ')).length === manyTasks.length;
+    },
+    'Find reaches the last offscreen title': (p) => p.evaluate(() => window.find('Example task 200')),
+    'Tab reaches the last link': async (p) => {
+      await p.getByRole('link', { name: 'Example task 199' }).focus();
+      await p.keyboard.press('Tab');
+      return p.evaluate(() => document.activeElement?.getAttribute('title') === 'Example task 200');
+    },
+    'search and clear restore every result': async (p) => {
+      const search = p.getByRole('searchbox', { name: 'Search tasks' });
+      const links = p.getByRole('link', { name: /Example task/ });
+      await search.fill('task 200');
+      if ((await links.count()) !== 1) return false;
+      await search.clear();
+      return (await links.count()) === manyTasks.length;
+    },
+  },
+});
+
 scenario('theme-persists', {
   plain: withCaptured(hoursAgo(0.1)),
   act: async (page) => {
