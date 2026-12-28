@@ -1,0 +1,104 @@
+/**
+ * Pure dashboard fetch strategy:
+ * - Skips the guaranteed 404 to data/dashboard.json on GitHub Pages (*.github.io)
+ *   and on refreshes once encrypted mode is known.
+ * - On encrypted refreshes, checks the tiny 64-byte data/content.hmac before
+ *   re-downloading and decrypting the ~292 KB data/dashboard.enc.json.
+ */
+import type { DashboardPayload, EncryptedEnvelope } from '../../shared/types';
+
+const DATA_BASE = 'data/';
+const HMAC_RE = /^[0-9a-f]{64}$/i;
+
+function isFromCache(res: Response): boolean {
+  // The service worker sets this header when it answers from cache because the network failed.
+  return res.headers.get('x-kp7-from-cache') === '1' || (typeof navigator !== 'undefined' && navigator.onLine === false);
+}
+
+export function shouldTryPlain(mode: 'plain' | 'encrypted' | null, hostname?: string): boolean {
+  if (mode === 'encrypted') return false;
+  const host = hostname ?? (typeof location !== 'undefined' ? location.hostname : '');
+  return !host.endsWith('.github.io');
+}
+
+async function fetchJson<T>(
+  path: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; data: T; fromCache: boolean } | { ok: false; status: number }> {
+  const res = await fetchImpl(`${DATA_BASE}${path}?t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) return { ok: false, status: res.status };
+  const type = res.headers.get('content-type') ?? '';
+  if (!type.includes('json')) return { ok: false, status: 415 };
+  return { ok: true, data: (await res.json()) as T, fromCache: isFromCache(res) };
+}
+
+export async function fetchHmac(
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ hmac: string; fromCache: boolean } | null> {
+  try {
+    const res = await fetchImpl(`${DATA_BASE}content.hmac?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const hmac = (await res.text()).trim();
+    if (!HMAC_RE.test(hmac)) return null;
+    return { hmac: hmac.toLowerCase(), fromCache: isFromCache(res) };
+  } catch {
+    return null;
+  }
+}
+
+export interface FetchStrategyState {
+  mode: 'plain' | 'encrypted' | null;
+  hasPayload: boolean;
+  lastHmac: string | null;
+}
+
+export type FetchStrategyResult =
+  | { kind: 'plain'; data: DashboardPayload; fromCache: boolean }
+  | { kind: 'unchanged'; hmac: string; fromCache: boolean }
+  | { kind: 'encrypted'; data: EncryptedEnvelope; fromCache: boolean; hmac: string | null; needBackgroundHmac: boolean }
+  | { kind: 'disconnected' };
+
+export async function fetchDashboardResource(
+  state: FetchStrategyState,
+  opts: { hostname?: string; fetchImpl?: typeof fetch } = {},
+): Promise<FetchStrategyResult> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+
+  // 1) Local / private hosting: plaintext payload (skip on GitHub Pages and once encrypted mode is known).
+  if (shouldTryPlain(state.mode, opts.hostname)) {
+    const plain = await fetchJson<DashboardPayload>('dashboard.json', fetchImpl);
+    if (plain.ok) {
+      return { kind: 'plain', data: plain.data, fromCache: plain.fromCache };
+    }
+  }
+
+  // 2) Subsequent encrypted refresh: check tiny 64 B content.hmac before re-downloading ~292 KB dashboard.enc.json.
+  let nextHmac: string | null = null;
+  let checkedHmac = false;
+  if (state.mode === 'encrypted' && state.hasPayload && state.lastHmac !== null) {
+    checkedHmac = true;
+    const h = await fetchHmac(fetchImpl);
+    if (h) {
+      if (h.hmac === state.lastHmac) {
+        return { kind: 'unchanged', hmac: h.hmac, fromCache: h.fromCache };
+      }
+      if (!h.fromCache) {
+        nextHmac = h.hmac;
+      }
+    }
+  }
+
+  // 3) Public static hosting: encrypted payload.
+  const enc = await fetchJson<EncryptedEnvelope>('dashboard.enc.json', fetchImpl);
+  if (!enc.ok) {
+    return { kind: 'disconnected' };
+  }
+  return {
+    kind: 'encrypted',
+    data: enc.data,
+    fromCache: enc.fromCache,
+    // Never bind a newly fetched HMAC to a cached offline fallback envelope (they may not match).
+    hmac: enc.fromCache ? null : nextHmac,
+    needBackgroundHmac: !enc.fromCache && !checkedHmac && state.lastHmac === null,
+  };
+}

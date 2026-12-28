@@ -7,8 +7,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardConfig } from '../../../config/dashboard.config';
 import { DecryptError, decryptJson, isPlausibleKey } from '../../shared/crypto';
 import { deviceTimezone, minutesSince } from '../../shared/dates';
-import type { DashboardPayload, EncryptedEnvelope } from '../../shared/types';
+import type { DashboardPayload } from '../../shared/types';
 import { demoPayload } from '../../metrics/demo';
+import { fetchDashboardResource, fetchHmac } from './dashboardFetch';
 import { dispatchSync, latestRun, waitForRun, type RunInfo } from './github';
 import { KEYS, store } from './storage';
 
@@ -25,58 +26,96 @@ export interface DashState {
   message: { kind: 'info' | 'error'; text: string } | null;
 }
 
-const DATA_BASE = 'data/';
-
-async function fetchJson<T>(path: string): Promise<{ ok: true; data: T; fromCache: boolean } | { ok: false; status: number }> {
-  const res = await fetch(`${DATA_BASE}${path}?t=${Date.now()}`, { cache: 'no-store' });
-  if (!res.ok) return { ok: false, status: res.status };
-  const type = res.headers.get('content-type') ?? '';
-  if (!type.includes('json')) return { ok: false, status: 415 };
-  // The service worker sets this header when it answers from cache because the network failed.
-  const fromCache = res.headers.get('x-kp7-from-cache') === '1' || (typeof navigator !== 'undefined' && navigator.onLine === false);
-  return { ok: true, data: (await res.json()) as T, fromCache };
-}
-
 export function useDashboard() {
   const [state, setState] = useState<DashState>({ status: 'loading', payload: null, mode: null, fetchedAt: null, offline: false, lastRun: null, syncing: false, message: null });
   const [demo, setDemoState] = useState(() => store.get(KEYS.demo) === '1' || new URLSearchParams(location.search).has('demo'));
   const fetchedAtRef = useRef<number | null>(null);
+  const modeRef = useRef<'plain' | 'encrypted' | null>(null);
+  const hasPayloadRef = useRef(false);
+  const lastHmacRef = useRef<string | null>(null);
+  const loadGenRef = useRef(0);
 
   const load = useCallback(
     async (opts: { silent?: boolean } = {}) => {
+      const gen = ++loadGenRef.current;
       if (demo) {
-        setState((s) => ({ ...s, status: 'ready', payload: demoPayload(new Date(), deviceTimezone()), mode: 'demo', fetchedAt: Date.now(), offline: false }));
-        fetchedAtRef.current = Date.now();
+        modeRef.current = null;
+        hasPayloadRef.current = false;
+        lastHmacRef.current = null;
+        const now = Date.now();
+        setState((s) => ({ ...s, status: 'ready', payload: demoPayload(new Date(), deviceTimezone()), mode: 'demo', fetchedAt: now, offline: false }));
+        fetchedAtRef.current = now;
         return;
       }
       if (!opts.silent) setState((s) => ({ ...s, status: s.payload ? s.status : 'loading' }));
       try {
-        // 1) Local / private hosting: plaintext payload.
-        const plain = await fetchJson<DashboardPayload>('dashboard.json');
-        if (plain.ok) {
-          fetchedAtRef.current = Date.now();
-          setState((s) => ({ ...s, status: 'ready', payload: plain.data, mode: 'plain', fetchedAt: Date.now(), offline: plain.fromCache }));
+        const res = await fetchDashboardResource({
+          mode: modeRef.current,
+          hasPayload: hasPayloadRef.current,
+          lastHmac: lastHmacRef.current,
+        });
+
+        if (res.kind === 'plain') {
+          modeRef.current = 'plain';
+          hasPayloadRef.current = true;
+          lastHmacRef.current = null;
+          const now = Date.now();
+          fetchedAtRef.current = now;
+          setState((s) => ({ ...s, status: 'ready', payload: res.data, mode: 'plain', fetchedAt: now, offline: res.fromCache }));
           return;
         }
-        // 2) Public static hosting: encrypted payload.
-        const enc = await fetchJson<EncryptedEnvelope>('dashboard.enc.json');
-        if (!enc.ok) {
+
+        if (res.kind === 'unchanged') {
+          const now = Date.now();
+          fetchedAtRef.current = now;
+          setState((s) => ({ ...s, fetchedAt: now, offline: res.fromCache }));
+          latestRun(store.get(KEYS.ghToken))
+            .then((lastRun) => setState((s) => ({ ...s, lastRun })))
+            .catch(() => undefined);
+          return;
+        }
+
+        if (res.kind === 'disconnected') {
+          modeRef.current = null;
+          hasPayloadRef.current = false;
+          lastHmacRef.current = null;
           setState((s) => ({ ...s, status: 'disconnected', payload: null, mode: null }));
           return;
         }
+
+        modeRef.current = 'encrypted';
         const key = store.get(KEYS.dataKey);
         if (!key) {
+          hasPayloadRef.current = false;
+          lastHmacRef.current = null;
           setState((s) => ({ ...s, status: 'locked', payload: null, mode: 'encrypted' }));
           return;
         }
-        const payload = await decryptJson<DashboardPayload>(enc.data, key);
-        fetchedAtRef.current = Date.now();
-        setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', fetchedAt: Date.now(), offline: enc.fromCache }));
+        const payload = await decryptJson<DashboardPayload>(res.data, key);
+        hasPayloadRef.current = true;
+        if (res.fromCache) {
+          lastHmacRef.current = null;
+        } else if (res.hmac !== null) {
+          lastHmacRef.current = res.hmac;
+        } else if (res.needBackgroundHmac) {
+          void fetchHmac().then((h) => {
+            if (h && !h.fromCache && loadGenRef.current === gen && modeRef.current === 'encrypted') {
+              lastHmacRef.current = h.hmac;
+            }
+          });
+        } else {
+          lastHmacRef.current = null;
+        }
+        const now = Date.now();
+        fetchedAtRef.current = now;
+        setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', fetchedAt: now, offline: res.fromCache }));
         latestRun(store.get(KEYS.ghToken))
           .then((lastRun) => setState((s) => ({ ...s, lastRun })))
           .catch(() => undefined);
       } catch (err) {
         if (err instanceof DecryptError) {
+          hasPayloadRef.current = false;
+          lastHmacRef.current = null;
           setState((s) => ({ ...s, status: 'badkey', payload: null }));
           return;
         }
@@ -146,6 +185,8 @@ export function useDashboard() {
   const setKey = useCallback(
     (key: string | null) => {
       if (key && !isPlausibleKey(key)) throw new Error('That does not look like a dashboard key (32-byte base64url).');
+      loadGenRef.current++;
+      lastHmacRef.current = null;
       store.set(KEYS.dataKey, key);
       void load();
     },
@@ -153,6 +194,10 @@ export function useDashboard() {
   );
 
   const setDemo = useCallback((on: boolean) => {
+    loadGenRef.current++;
+    lastHmacRef.current = null;
+    modeRef.current = null;
+    hasPayloadRef.current = false;
     store.set(KEYS.demo, on ? '1' : null);
     setDemoState(on);
   }, []);
