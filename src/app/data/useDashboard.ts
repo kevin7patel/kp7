@@ -5,15 +5,16 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardConfig } from '../../../config/dashboard.config';
-import { DecryptError, decryptJson, isPlausibleKey } from '../../shared/crypto';
+import { DecryptError, decryptJson, isPlausibleKey, type DecryptFailure } from '../../shared/crypto';
 import { deviceTimezone, minutesSince } from '../../shared/dates';
 import type { DashboardPayload } from '../../shared/types';
 import { demoPayload } from '../../metrics/demo';
 import { fetchDashboardResource } from './dashboardFetch';
 import { dispatchSync, latestRun, waitForRun, type RunInfo } from './github';
 import { KEYS, store } from './storage';
+import { UNREADABLE } from './unreadable';
 
-export type LoadStatus = 'loading' | 'ready' | 'locked' | 'badkey' | 'disconnected';
+export type LoadStatus = 'loading' | 'ready' | 'locked' | 'disconnected' | DecryptFailure;
 
 export interface DashState {
   status: LoadStatus;
@@ -102,7 +103,7 @@ export function useDashboard() {
         if (err instanceof DecryptError) {
           hasPayloadRef.current = false;
           lastHmacRef.current = null;
-          setState((s) => ({ ...s, status: 'badkey', payload: null }));
+          setState((s) => ({ ...s, status: err.reason, payload: null }));
           return;
         }
         // Network failure: keep whatever we have and say so.
@@ -205,6 +206,7 @@ export function syncView(s: DashState, now: Date): SyncView {
   if (s.syncing) return { kind: 'syncing', label: 'Syncing…', lastSynced: null, detail: 'Sync in progress' };
   if (s.status === 'loading') return { kind: 'loading', label: 'Loading…', lastSynced: null, detail: '' };
   if (s.status === 'locked' || s.status === 'badkey') return { kind: 'locked', label: 'Locked', lastSynced: null, detail: 'Enter your dashboard key to unlock data.' };
+  if (s.status === 'oldbrowser' || s.status === 'oldapp' || s.status === 'baddata') return { kind: 'error', label: UNREADABLE[s.status].label, lastSynced: null, detail: UNREADABLE[s.status].detail };
   if (!s.payload) return { kind: 'error', label: 'Not connected', lastSynced: null, detail: 'No published data was found.' };
   if (s.mode === 'demo') return { kind: 'demo', label: 'Demo data', lastSynced: null, detail: 'Synthetic data for previewing visuals.' };
 
