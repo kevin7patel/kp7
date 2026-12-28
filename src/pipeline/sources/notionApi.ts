@@ -244,23 +244,15 @@ export class NotionApiSource implements SourceAdapter {
     return results.filter((f): f is Fact => f !== null);
   }
 
-  private async readDocuments(): Promise<DocRef[]> {
-    return mapLimit(notionConfig.documents, CONCURRENCY, async (d): Promise<DocRef> => {
-      try {
-        const page = await this.client.request<NotionPage>('GET', `/pages/${d.id}`);
-        const titleProp = Object.values(page.properties).find((p) => p.type === 'title');
-        return {
-          id: d.id,
-          title: readText(titleProp) ?? d.title,
-          url: page.url ?? `https://www.notion.so/${d.id}`,
-          path: null,
-          lastEditedAt: page.last_edited_time ?? null,
-          kind: d.kind as DocRef['kind'],
-        };
-      } catch {
-        return { id: d.id, title: d.title, url: `https://www.notion.so/${d.id}`, path: null, lastEditedAt: null, kind: d.kind as DocRef['kind'] };
-      }
-    });
+  private readDocuments(): DocRef[] {
+    return notionConfig.documents.map((d) => ({
+      id: d.id,
+      title: d.title,
+      url: `https://www.notion.so/${compactId(d.id)}`,
+      path: null,
+      lastEditedAt: null,
+      kind: d.kind as DocRef['kind'],
+    }));
   }
 
   async load(): Promise<RawBundle> {
@@ -356,7 +348,8 @@ export class NotionApiSource implements SourceAdapter {
       return { sources, unmapped, errors: discoveryErrors };
     };
 
-    const [discoveredResult, facts, documents] = await Promise.all([discoverAndLoad(), this.readFacts(), this.readDocuments()]);
+    const [discoveredResult, facts] = await Promise.all([discoverAndLoad(), this.readFacts()]);
+    const documents = this.readDocuments();
 
     dataSources.push(...discoveredResult.sources);
     const unmapped = discoveredResult.unmapped;
