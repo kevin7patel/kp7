@@ -52,8 +52,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - name: Cache node_modules
+        id: nm-cache
         if: steps.cfg.outputs.configured == 'true'
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node22-nm-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+        if: steps.cfg.outputs.configured == 'true' && steps.nm-cache.outputs.cache-hit != 'true'
 
       - name: Restore previous content hash
         if: steps.cfg.outputs.configured == 'true'
@@ -89,12 +96,16 @@ jobs:
         id: live
         if: steps.cfg.outputs.configured == 'true'
         run: |
-          git fetch --depth 1 origin gh-pages 2>/dev/null || true
-          branch=$(git show origin/gh-pages:data/content.hmac 2>/dev/null | tr -d '[:space:]')
-          site=$(curl -fsSL --max-time 20 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/content.hmac?t=$(date +%s)" 2>/dev/null | tr -d '[:space:]' || true)
-          if [ "${{ steps.publish.outputs.changed }}" = "true" ] || [ -z "$site" ] || [ "$branch" != "$site" ]; then deploy=true; else deploy=false; fi
-          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
-          echo "- live site current before deploy: $([ -n "$site" ] && [ "$branch" = "$site" ] && echo yes || echo no) · deploying: $deploy" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.publish.outputs.changed }}" = "true" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "- live site check skipped (content changed) · deploying: true" >> "$GITHUB_STEP_SUMMARY"
+          else
+            branch=$(git show origin/gh-pages:data/content.hmac 2>/dev/null | tr -d '[:space:]')
+            site=$(curl -fsSL --max-time 20 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/content.hmac?t=$(date +%s)" 2>/dev/null | tr -d '[:space:]' || true)
+            if [ -z "$site" ] || [ "$branch" != "$site" ]; then deploy=true; else deploy=false; fi
+            echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+            echo "- live site current before deploy: $([ -n "$site" ] && [ "$branch" = "$site" ] && echo yes || echo no) · deploying: $deploy" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   publish:
     needs: sync
