@@ -9,7 +9,7 @@ import { DecryptError, decryptJson, isPlausibleKey } from '../../shared/crypto';
 import { deviceTimezone, minutesSince } from '../../shared/dates';
 import type { DashboardPayload } from '../../shared/types';
 import { demoPayload } from '../../metrics/demo';
-import { fetchDashboardResource, fetchHmac } from './dashboardFetch';
+import { fetchDashboardResource } from './dashboardFetch';
 import { dispatchSync, latestRun, waitForRun, type RunInfo } from './github';
 import { KEYS, store } from './storage';
 
@@ -33,11 +33,9 @@ export function useDashboard() {
   const modeRef = useRef<'plain' | 'encrypted' | null>(null);
   const hasPayloadRef = useRef(false);
   const lastHmacRef = useRef<string | null>(null);
-  const loadGenRef = useRef(0);
 
   const load = useCallback(
     async (opts: { silent?: boolean } = {}) => {
-      const gen = ++loadGenRef.current;
       if (demo) {
         modeRef.current = null;
         hasPayloadRef.current = false;
@@ -93,19 +91,7 @@ export function useDashboard() {
         }
         const payload = await decryptJson<DashboardPayload>(res.data, key);
         hasPayloadRef.current = true;
-        if (res.fromCache) {
-          lastHmacRef.current = null;
-        } else if (res.hmac !== null) {
-          lastHmacRef.current = res.hmac;
-        } else if (res.needBackgroundHmac) {
-          void fetchHmac().then((h) => {
-            if (h && !h.fromCache && loadGenRef.current === gen && modeRef.current === 'encrypted') {
-              lastHmacRef.current = h.hmac;
-            }
-          });
-        } else {
-          lastHmacRef.current = null;
-        }
+        lastHmacRef.current = res.hmac;
         const now = Date.now();
         fetchedAtRef.current = now;
         setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', fetchedAt: now, offline: res.fromCache }));
@@ -185,7 +171,6 @@ export function useDashboard() {
   const setKey = useCallback(
     (key: string | null) => {
       if (key && !isPlausibleKey(key)) throw new Error('That does not look like a dashboard key (32-byte base64url).');
-      loadGenRef.current++;
       lastHmacRef.current = null;
       store.set(KEYS.dataKey, key);
       void load();
@@ -194,7 +179,6 @@ export function useDashboard() {
   );
 
   const setDemo = useCallback((on: boolean) => {
-    loadGenRef.current++;
     lastHmacRef.current = null;
     modeRef.current = null;
     hasPayloadRef.current = false;
