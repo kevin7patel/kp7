@@ -1,10 +1,14 @@
 // Behavioural checks for every connection/freshness state against the production build.
 // Network is intercepted, so no real data or GitHub access is needed.
-//   npx tsx scripts/make-fixtures.ts && node scripts/states.mjs [baseUrl]
+//   npx tsx scripts/make-fixtures.ts && node scripts/states.mjs [baseUrl] [--jobs=12]
+// Every scenario has its own browser context and mostly waits, so they run in parallel; results print in file order.
 import { readFileSync, mkdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright-core';
 
-const base = process.argv[2] ?? 'http://localhost:4173/';
+const args = process.argv.slice(2);
+const base = args.find((a) => !a.startsWith('--')) ?? 'http://localhost:4173/';
+const jobs = Math.max(1, Number(args.find((a) => a.startsWith('--jobs='))?.split('=')[1]) || Math.min(12, 2 * availableParallelism()));
 const live = JSON.parse(readFileSync('.data/fixtures/live.json', 'utf8'));
 const enc = readFileSync('.data/fixtures/live.enc.json', 'utf8');
 const key = readFileSync('.data/fixtures/key.txt', 'utf8').trim();
@@ -18,9 +22,10 @@ const withCaptured = (iso) => ({ ...live, source: { ...live.source, capturedAt: 
 const runs = (conclusion, updated) => ({ workflow_runs: [{ id: 1, status: 'completed', conclusion, updated_at: updated, created_at: updated, html_url: 'https://github.com/kevin7patel/kp7/actions/runs/1', event: 'schedule' }] });
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
-const results = [];
+const queue = [];
+const scenario = (name, spec) => queue.push(() => runScenario(name, spec));
 
-async function scenario(name, { plain, encrypted, gh, storage = {}, hash = '#/today', viewport = { width: 1280, height: 860 }, act, expect: checks }) {
+async function runScenario(name, { plain, encrypted, gh, storage = {}, hash = '#/today', viewport = { width: 1280, height: 860 }, act, expect: checks }) {
   // Service workers are blocked here so network mocks apply; the real SW is tested separately below.
   const ctx = await browser.newContext({ viewport, timezoneId: 'America/Chicago', serviceWorkers: 'block' });
   await ctx.addInitScript((s) => {
@@ -45,14 +50,14 @@ async function scenario(name, { plain, encrypted, gh, storage = {}, hash = '#/to
   }
   if (errors.length) failures.push(`page errors: ${errors.join(' | ')}`);
   await page.screenshot({ path: `${out}/${name}.png` });
-  results.push({ name, ok: failures.length === 0, failures });
   await ctx.close();
+  return { name, ok: failures.length === 0, failures };
 }
 
 const text = (page, t) => page.getByText(t, { exact: false }).first().isVisible();
 const pill = (page) => page.locator('.sync').first().innerText();
 
-await scenario('live-fresh', {
+scenario('live-fresh', {
   plain: withCaptured(hoursAgo(0.1)),
   expect: {
     'pill says Synced': async (p) => /Synced/.test(await pill(p)),
@@ -67,7 +72,7 @@ await scenario('live-fresh', {
   },
 });
 
-await scenario('stale', {
+scenario('stale', {
   plain: withCaptured(hoursAgo(5)),
   expect: {
     'pill says Stale': async (p) => /Stale/.test(await pill(p)),
@@ -76,7 +81,7 @@ await scenario('stale', {
   },
 });
 
-await scenario('sync-error', {
+scenario('sync-error', {
   encrypted: enc,
   storage: { 'kp7.dataKey': key },
   gh: runs('failure', new Date(Date.now() + 60_000).toISOString()),
@@ -87,7 +92,7 @@ await scenario('sync-error', {
   },
 });
 
-await scenario('locked', {
+scenario('locked', {
   encrypted: enc,
   expect: {
     'lock screen shown': (p) => text(p, 'Unlock your dashboard'),
@@ -95,13 +100,13 @@ await scenario('locked', {
   },
 });
 
-await scenario('wrong-key', {
+scenario('wrong-key', {
   encrypted: enc,
   storage: { 'kp7.dataKey': 'A'.repeat(43) },
   expect: { 'bad key message': (p) => text(p, 'can’t unlock this data') },
 });
 
-await scenario('unlock-link', {
+scenario('unlock-link', {
   encrypted: enc,
   hash: `#k=${key}`,
   expect: {
@@ -111,14 +116,14 @@ await scenario('unlock-link', {
   },
 });
 
-await scenario('disconnected', {
+scenario('disconnected', {
   expect: {
     'no-data screen': (p) => text(p, 'No data published yet'),
     'demo escape hatch': (p) => p.getByRole('button', { name: 'Preview with demo data' }).isVisible(),
   },
 });
 
-await scenario('guided-setup-key', {
+scenario('guided-setup-key', {
   hash: '#/settings',
   act: async (page) => {
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value) => { window.setupCopied = value; } } }));
@@ -135,7 +140,7 @@ await scenario('guided-setup-key', {
   },
 });
 
-await scenario('guided-setup-existing-key', {
+scenario('guided-setup-existing-key', {
   hash: '#/settings',
   encrypted: enc,
   storage: { 'kp7.dataKey': key },
@@ -150,7 +155,7 @@ await scenario('guided-setup-existing-key', {
   },
 });
 
-await scenario('guided-setup-clipboard-denied', {
+scenario('guided-setup-clipboard-denied', {
   hash: '#/settings',
   storage: { 'kp7.dataKey': key },
   act: async (page) => {
@@ -160,7 +165,7 @@ await scenario('guided-setup-clipboard-denied', {
   expect: { 'manual copy fallback is explained': (p) => text(p, 'Clipboard access is unavailable') },
 });
 
-await scenario('offline-after-load', {
+scenario('offline-after-load', {
   plain: withCaptured(hoursAgo(0.1)),
   act: async (page, ctx) => {
     await ctx.route('**/data/dashboard.json*', (r) => r.abort('internetdisconnected'));
@@ -173,7 +178,7 @@ await scenario('offline-after-load', {
   },
 });
 
-await scenario('sync-now-hosted-no-token', {
+scenario('sync-now-hosted-no-token', {
   encrypted: enc,
   storage: { 'kp7.dataKey': key },
   act: async (page) => {
@@ -183,7 +188,7 @@ await scenario('sync-now-hosted-no-token', {
   expect: { 'explains refresh vs schedule': (p) => text(p, 'Notion is synced every 30 minutes') },
 });
 
-await scenario('provenance-popover', {
+scenario('provenance-popover', {
   plain: withCaptured(hoursAgo(0.1)),
   act: async (page) => {
     await page.locator('section[aria-label="Waiting"] .chip').click();
@@ -194,7 +199,7 @@ await scenario('provenance-popover', {
   },
 });
 
-await scenario('theme-persists', {
+scenario('theme-persists', {
   plain: withCaptured(hoursAgo(0.1)),
   act: async (page) => {
     await page.getByRole('button', { name: /Switch to dark mode|Switch to light mode/ }).click();
@@ -205,7 +210,7 @@ await scenario('theme-persists', {
   },
 });
 
-await scenario('mobile-navigation', {
+scenario('mobile-navigation', {
   plain: withCaptured(hoursAgo(0.1)),
   viewport: { width: 390, height: 844 },
   act: async (page) => {
@@ -222,7 +227,7 @@ await scenario('mobile-navigation', {
   },
 });
 
-await scenario('area-filter', {
+scenario('area-filter', {
   plain: withCaptured(hoursAgo(0.1)),
   act: async (page) => {
     await page.getByRole('group', { name: 'Area filter' }).getByRole('button', { name: 'Hotels' }).click();
@@ -235,7 +240,7 @@ await scenario('area-filter', {
 });
 
 // Real service worker + real preview server: load online, go offline, refresh → cached data, honestly labelled.
-{
+queue.push(async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: 'America/Chicago' });
   const page = await ctx.newPage();
   const failures = [];
@@ -254,9 +259,20 @@ await scenario('area-filter', {
   await page.waitForTimeout(1200);
   if (!(await page.locator('.sidebar').isVisible())) failures.push('app shell did not load offline');
   await page.screenshot({ path: `${out}/service-worker-offline.png` });
-  results.push({ name: 'service-worker-offline', ok: failures.length === 0, failures });
   await ctx.close();
-}
+  return { name: 'service-worker-offline', ok: failures.length === 0, failures };
+});
+
+const results = [];
+let next = 0;
+await Promise.all(
+  Array.from({ length: Math.min(jobs, queue.length) }, async () => {
+    while (next < queue.length) {
+      const i = next++;
+      results[i] = await queue[i]();
+    }
+  }),
+);
 
 await browser.close();
 for (const r of results) console.log(`${r.ok ? '✓' : '✗'} ${r.name}${r.ok ? '' : ` — ${r.failures.join('; ')}`}`);
