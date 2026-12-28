@@ -117,8 +117,11 @@ function locate(path: string | null, dbs: SnapshotDb[]): { db: SnapshotDb; paren
 
 export class McpSnapshotSource implements SourceAdapter {
   readonly kind = 'notion-mcp-snapshot' as const;
+  private readonly file: string;
 
-  constructor(private readonly file: string) {}
+  constructor(file: string) {
+    this.file = file;
+  }
 
   async load(): Promise<RawBundle> {
     const snap = JSON.parse(await readFile(this.file, 'utf8')) as SnapshotFile;

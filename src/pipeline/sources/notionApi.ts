@@ -39,12 +39,13 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
 }
 
 export class NotionApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code: string,
-  ) {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
@@ -66,11 +67,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const compactId = (id: string) => id.replace(/-/g, '');
 
 export class NotionClient {
+  private readonly token: string;
+  private readonly fetchImpl: Fetch;
+  private readonly version: string;
+
   constructor(
-    private readonly token: string,
-    private readonly fetchImpl: Fetch = fetch,
-    private readonly version: string = notionConfig.apiVersion,
-  ) {}
+    token: string,
+    fetchImpl: Fetch = fetch,
+    version: string = notionConfig.apiVersion,
+  ) {
+    this.token = token;
+    this.fetchImpl = fetchImpl;
+    this.version = version;
+  }
 
   async request<T>(method: 'GET' | 'POST', path: string, body?: unknown, version = this.version): Promise<T> {
     for (let attempt = 0; ; attempt++) {
@@ -130,12 +139,14 @@ function titleOf(t: unknown): string {
 export class NotionApiSource implements SourceAdapter {
   readonly kind = 'notion-api' as const;
   private readonly client: NotionClient;
+  private readonly now: () => Date;
 
   constructor(
     token: string,
-    private readonly now: () => Date = () => new Date(),
+    now: () => Date = () => new Date(),
     fetchImpl: Fetch = fetch,
   ) {
+    this.now = now;
     this.client = new NotionClient(token, fetchImpl);
   }
 
