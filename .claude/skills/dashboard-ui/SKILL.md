@@ -11,4 +11,9 @@ Treat desktop/mobile and light/dark as equal requirements. Use fluid grids and r
 
 Choose charts to answer a specific question. Label units and time axes; use consistent scales, explicit denominators, and sensible empty ranges. Supply a concise text summary or accessible data alternative. Color must have a second cue. Do not turn sparse records into continuous trends or offer unsupported medical interpretation.
 
-Keep live, demo, missing, loading, stale, and error states visibly distinct. Unknown is not zero; show freshness where it affects interpretation. Use synthetic fixtures when developing visual states. Do not add paid tools, subscriptions, or external services without Kevin's explicit approval.
+**Hard presentation boundaries:**
+- Keep live, demo, missing, loading, stale, and error states visibly distinct. Unknown is `"—"` with a reason, **never `0`**.
+- Never invent composite readiness/health scores or hardcode `"Waiting on you"` when no explicit `needs-Kevin` signal exists (keep `"Waiting"`).
+- Never add Notion write controls (`PATCH` buttons) or client-side tokens in UI views.
+- Use synthetic fixtures when developing visual states. Do not add paid tools, subscriptions, or external services without Kevin's explicit approval.
+- Run `npm run verify` after every code edit.

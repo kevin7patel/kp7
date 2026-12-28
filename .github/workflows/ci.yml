@@ -54,6 +54,8 @@ jobs:
           done
           rm -rf "$tmp"
           exit "$rc"
+      - name: No Notion tokens in tracked files
+        run: npm run check:privacy
       - name: Build contains no personal data
         run: |
           test ! -d dist/data || { echo "dist/data must not exist"; exit 1; }
