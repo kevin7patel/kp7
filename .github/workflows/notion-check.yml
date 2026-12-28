@@ -26,8 +26,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
       - name: Diagnose access (workspace, shared databases, configured sources)
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
@@ -35,7 +33,7 @@ jobs:
       - name: Read Notion (no publish)
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-        run: npm run sync -- --source=api
+        run: node --experimental-strip-types --import ./scripts/ts-loader.mjs src/pipeline/run.ts --source=api
       - name: Summarize access
         if: always()
         run: |

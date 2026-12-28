@@ -51,16 +51,6 @@ jobs:
         if: steps.cfg.outputs.configured == 'true'
         with:
           node-version: 22
-          cache: npm
-      - name: Cache node_modules
-        id: nm-cache
-        if: steps.cfg.outputs.configured == 'true'
-        uses: actions/cache@v4
-        with:
-          path: node_modules
-          key: ${{ runner.os }}-node22-nm-${{ hashFiles('package-lock.json') }}
-      - run: npm ci
-        if: steps.cfg.outputs.configured == 'true' && steps.nm-cache.outputs.cache-hit != 'true'
 
       - name: Restore previous content hash
         if: steps.cfg.outputs.configured == 'true'
@@ -73,7 +63,7 @@ jobs:
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           DASHBOARD_KEY: ${{ secrets.DASHBOARD_KEY }}
-        run: npm run sync -- --source=api --publish
+        run: node --experimental-strip-types --import ./scripts/ts-loader.mjs src/pipeline/run.ts --source=api --publish
 
       - name: Publish encrypted payload (only if content changed)
         id: publish
