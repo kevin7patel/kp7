@@ -92,3 +92,19 @@ Data hues per domain — tasks blue, fitness orange, nutrition aqua, goals amber
 health violet — validated with the dataviz palette checker against each mode's card surface:
 light `#ffffff` ALL PASS, dark `#12161b` ALL PASS. Text tokens meet WCAG AA (hint text ≥ 4.9:1).
 Status colours (critical/warning/serious/good) are reserved for state and always paired with an icon + label.
+
+## App shell cache
+
+On a return visit the service worker serves the saved page for the app root or
+`index.html` and checks for an update in the background. Local previews stay
+network-first. Before switching pages, it saves the referenced Vite assets.
+It keeps the previous build for open tabs and leaves the encrypted data cache
+intact. Keep Vite's relative `./assets/` links when changing the build.
+
+The next visit uses the update. A visible tab can offer Reload when it detects
+a different saved build. A browser reload waits up to eight seconds for an
+update, then falls back to the saved page. Missing assets leave the old page
+in place. A complete build that crashes at runtime can still be cached.
+To recover, deploy a working build, then reload online or reopen after the
+background check finishes. If the worker itself fails, publish a corrected
+`sw.js` at the same URL. Avoid clearing site data because it holds the local key.

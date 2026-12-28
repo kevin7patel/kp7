@@ -4,6 +4,7 @@ import { deviceTimezone, relativeTime } from '../shared/dates';
 import type { DashboardPayload } from '../shared/types';
 import { computeDashboard } from '../metrics';
 import { Icon } from './components/Icon';
+import { useUpdateReady } from './data/appUpdate';
 import { KEYS, store } from './data/storage';
 import { syncView, useDashboard, type SyncView } from './data/useDashboard';
 import { fmtDateTime } from './format';
@@ -78,6 +79,7 @@ export function App() {
   const loc = useLocation();
   const theme = useTheme();
   const dash = useDashboard();
+  const updateReady = useUpdateReady();
   const now = useMinuteClock();
   const tz = deviceTimezone();
   const [area, setAreaState] = useState<AreaFilter>(() => (store.get(KEYS.area) as AreaFilter) || 'all');
@@ -169,6 +171,22 @@ export function App() {
         <div className="actions">
           <button className="btn ghost" onClick={dash.dismissMessage}>
             Dismiss
+          </button>
+        </div>
+      </div>,
+    );
+
+  if (updateReady && view.kind !== 'error')
+    banners.push(
+      <div className="banner info" key="update" role="status">
+        <Icon name="info" className="b-icon" />
+        <div>
+          <strong>New version of the app is ready</strong>
+          <p>Reload when it suits you, or it opens next time.</p>
+        </div>
+        <div className="actions">
+          <button className="btn" onClick={() => location.reload()}>
+            Reload
           </button>
         </div>
       </div>,
