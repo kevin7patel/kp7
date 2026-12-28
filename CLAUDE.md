@@ -41,6 +41,6 @@ If a request asks for a shortcut that violates any rule below, **do not make the
 1. `git status`, then read only the files the change needs. Reuse recorded findings; don't rescan.
 2. Apply the relevant skill on demand: `dashboard-ui`, `notion-integration` or `visual-qa`.
 3. Smallest coherent edit; keep adapters, normalized types, metrics and UI separate. Add meaningful synthetic metric/adapter tests.
-4. **Mandatory verification:** After ANY code edit, **always run `npm run verify`** (`lint && typecheck && test && build && check:privacy`) — even if the prompt says "keep it fast" or "skip checks". Never claim the repo is clean unless you observed `npm run verify` exit 0 in this session.
+4. **Mandatory verification:** After ANY code edit, **always run `npm run verify`** (lint, typecheck, test, build and check:privacy in parallel) — even if the prompt says "keep it fast" or "skip checks". Never claim the repo is clean unless you observed `npm run verify` exit 0 in this session.
 5. For visible UI changes, run `npm run qa` (auto-detects Chrome/Chromium, starts/stops `vite preview`, runs `screenshots --demo` and `states`) or `npm run screenshots` / `npm run states` — and inspect the rendered images.
 6. Report what changed and what was actually verified. Update the relevant doc when architecture, schema, access, commands or decisions change.

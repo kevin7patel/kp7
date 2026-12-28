@@ -149,6 +149,8 @@ describe('Notion API adapter → pipeline (verified Tasks/Projects schema, inven
     expect(first.result.changed).toBe(true);
     const env = JSON.parse(await readFile(join(outDir, 'publish', 'dashboard.enc.json'), 'utf8'));
     expect(JSON.stringify(env)).not.toContain('Overdue thing');
+    expect(env.contentHmac).toMatch(/^[0-9a-f]{64}$/);
+    expect(env.contentHmac).toBe(await readFile(join(outDir, 'publish', 'content.hmac'), 'utf8'));
     expect((await decryptJson<DashboardPayload>(env, key)).entities.tasks).toHaveLength(7);
     const second = await run({}, { publish: true, key, outDir, now: new Date(NOW.getTime() + 60_000) });
     expect(second.result.changed).toBe(false);

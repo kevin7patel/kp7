@@ -1,24 +1,25 @@
-// One-command visual QA: starts vite preview, runs screenshots (--demo) and optionally states,
+// One-command visual QA: builds, starts vite preview, runs screenshots (--demo) and, with --with-states, the state scenarios,
 // then cleanly terminates the preview server.
 // Usage:
-//   npm run qa
+//   npm run qa                      (screenshots + states)
 //   node scripts/qa.mjs -- --routes=today --viewports=desktop-1440 --themes=dark
-//   node scripts/qa.mjs --with-states
-import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 
 const rawArgs = process.argv.slice(2);
 const withStates = rawArgs.includes('--with-states');
 const screenshotArgs = rawArgs.filter((a) => a !== '--with-states' && a !== '--');
 
-if (!existsSync('dist/index.html')) {
-  const build = spawnSync('npm', ['run', 'build'], { stdio: 'inherit' });
-  if (build.status !== 0) process.exit(build.status ?? 1);
-}
+// Always rebuild: an existing dist/ may predate the change being checked.
+const build = spawnSync('npm', ['run', 'build'], { stdio: 'inherit' });
+if (build.status !== 0) process.exit(build.status ?? 1);
 
 const port = process.env.QA_PORT || '4173';
 const baseUrl = `http://localhost:${port}/`;
-const server = spawn('npx', ['vite', 'preview', '--port', port, '--strictPort'], {
+if (await fetch(baseUrl).then(() => true, () => false)) {
+  console.error(`Port ${port} is already in use; stop that server or set QA_PORT.`);
+  process.exit(1);
+}
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', port, '--strictPort'], {
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 

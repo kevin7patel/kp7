@@ -428,10 +428,18 @@ export function normalize(bundle: RawBundle, tz: string = dashboardConfig.timezo
 
   // Linked-task completion per project — only when tasks actually carry Project relations.
   if (entities.tasks.some((t) => t.projectIds.length)) {
-    for (const p of entities.projects) {
-      const linked = entities.tasks.filter((t) => t.projectIds.some((id) => id.replace(/-/g, '') === p.id.replace(/-/g, '')));
-      p.linkedTasks = linked.length ? { total: linked.length, done: linked.filter((t) => t.statusGroup === 'done').length } : null;
+    const bare = (id: string) => id.replace(/-/g, '');
+    const counts = new Map<string, { total: number; done: number }>();
+    for (const t of entities.tasks) {
+      // Set: a task counts once per project even when the relation repeats.
+      for (const id of new Set(t.projectIds.map(bare))) {
+        const c = counts.get(id) ?? { total: 0, done: 0 };
+        c.total += 1;
+        if (t.statusGroup === 'done') c.done += 1;
+        counts.set(id, c);
+      }
     }
+    for (const p of entities.projects) p.linkedTasks = counts.get(bare(p.id)) ?? null;
   }
 
   // Stamp provenance with the actual source kind.

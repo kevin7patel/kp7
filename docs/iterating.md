@@ -21,12 +21,12 @@ where each kind of change lands.
 
 ## Workflow for a change
 ```bash
-npm run verify          # lint + typecheck + tests + build
+npm run verify          # lint + typecheck + tests + build, all at once
 npm run sync -- --source=snapshot   # or with NOTION_TOKEN for live data
 npm run build && npx vite preview --port 4173 &
 npm run screenshots     # light/dark × 1440×900 … 375×667 → .artifacts/; fails on overflow or console errors
 npm run screenshots -- --demo       # every chart with synthetic data
-npm run states          # 14 synthetic freshness/navigation/offline scenarios
+npm run states          # 17 synthetic freshness/navigation/offline scenarios, in parallel
 ```
 
 ## Refreshing the snapshot without a token
