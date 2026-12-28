@@ -3,6 +3,7 @@
 // Checks per page: console errors, horizontal overflow, and writes a screenshot.
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { findChromium } from './find-chromium.mjs';
 
 const args = process.argv.slice(2);
 const base = args.find((a) => !a.startsWith('--')) ?? 'http://localhost:4173/';
@@ -24,7 +25,7 @@ const viewports = [
   { name: 'narrow-375', width: 375, height: 667, mobile: true },
 ].filter((v) => !only || only.includes(v.name));
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+const browser = await chromium.launch({ executablePath: findChromium() });
 const problems = [];
 for (const vp of viewports) {
   for (const theme of themes) {

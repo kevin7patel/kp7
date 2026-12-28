@@ -3,6 +3,7 @@
 //   npx tsx scripts/make-fixtures.ts && node scripts/states.mjs [baseUrl]
 import { readFileSync, mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { findChromium } from './find-chromium.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173/';
 const live = JSON.parse(readFileSync('.data/fixtures/live.json', 'utf8'));
@@ -17,7 +18,7 @@ const hoursAgo = (h) => new Date(Date.now() - h * 3600_000).toISOString();
 const withCaptured = (iso) => ({ ...live, source: { ...live.source, capturedAt: iso } });
 const runs = (conclusion, updated) => ({ workflow_runs: [{ id: 1, status: 'completed', conclusion, updated_at: updated, created_at: updated, html_url: 'https://github.com/kevin7patel/kp7/actions/runs/1', event: 'schedule' }] });
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+const browser = await chromium.launch({ executablePath: findChromium() });
 const results = [];
 
 async function scenario(name, { plain, encrypted, gh, storage = {}, hash = '#/today', viewport = { width: 1280, height: 860 }, act, expect: checks }) {

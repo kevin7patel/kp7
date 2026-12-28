@@ -18,7 +18,9 @@
     "icons": "node scripts/gen-icons.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "states": "tsx scripts/make-fixtures.ts && node scripts/states.mjs",
-    "verify": "npm run lint && npm run typecheck && npm test && npm run build"
+    "qa": "node scripts/qa.mjs",
+    "check:privacy": "node scripts/check-privacy.mjs",
+    "verify": "npm run lint && npm run typecheck && npm test && npm run build && npm run check:privacy"
   },
   "dependencies": {
     "react": "^18.3.1",
