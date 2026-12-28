@@ -12,6 +12,31 @@ import type { NotionPropertySchema, NotionValue, RawBundle, RawDataSource, RawRo
 
 const BASE = 'https://api.notion.com/v1';
 const LEGACY_VERSION = '2022-06-28';
+export const CONCURRENCY = 3;
+
+/** Run an async mapper over `items` with bounded concurrency, preserving input order. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  let nextIndex = 0;
+  let failed = false;
+
+  async function worker(): Promise<void> {
+    while (!failed && nextIndex < items.length) {
+      const idx = nextIndex++;
+      try {
+        results[idx] = await fn(items[idx]!);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
+}
 
 export class NotionApiError extends Error {
   constructor(
@@ -132,8 +157,10 @@ export class NotionApiSource implements SourceAdapter {
 
   /** Query a known data source directly (no database lookup needed). */
   private async loadDataSource(databaseId: string, dataSourceId: string, name: string, entity: EntityKind): Promise<RawDataSource> {
-    const meta = await this.client.request<{ properties: Record<string, NotionPropertySchema> }>('GET', `/data_sources/${dataSourceId}`);
-    const pages = await this.queryAll(`/data_sources/${dataSourceId}/query`);
+    const [meta, pages] = await Promise.all([
+      this.client.request<{ properties: Record<string, NotionPropertySchema> }>('GET', `/data_sources/${dataSourceId}`),
+      this.queryAll(`/data_sources/${dataSourceId}/query`),
+    ]);
     return { databaseId, dataSourceId, title: name, entity, origin: 'configured', schema: schemaFrom(meta.properties), rows: pages.map(toRow) };
   }
 
@@ -146,26 +173,29 @@ export class NotionApiSource implements SourceAdapter {
     }>('GET', `/databases/${databaseId}`);
 
     if (db.data_sources?.length) {
-      const out: RawDataSource[] = [];
-      for (const ds of db.data_sources) {
-        const meta = await this.client.request<{ properties: Record<string, NotionPropertySchema>; title?: unknown }>('GET', `/data_sources/${ds.id}`);
-        const pages = await this.queryAll(`/data_sources/${ds.id}/query`);
-        out.push({
+      const dataSources = db.data_sources;
+      return mapLimit(dataSources, CONCURRENCY, async (ds) => {
+        const [meta, pages] = await Promise.all([
+          this.client.request<{ properties: Record<string, NotionPropertySchema>; title?: unknown }>('GET', `/data_sources/${ds.id}`),
+          this.queryAll(`/data_sources/${ds.id}/query`),
+        ]);
+        return {
           databaseId,
           dataSourceId: ds.id,
-          title: db.data_sources.length > 1 ? `${name} · ${ds.name}` : name,
+          title: dataSources.length > 1 ? `${name} · ${ds.name}` : name,
           entity,
           origin,
           schema: schemaFrom(meta.properties),
           rows: pages.map(toRow),
-        });
-      }
-      return out;
+        };
+      });
     }
 
     // Legacy single-source database endpoint.
-    const legacy = await this.client.request<{ properties: Record<string, NotionPropertySchema> }>('GET', `/databases/${databaseId}`, undefined, LEGACY_VERSION);
-    const pages = await this.queryAll(`/databases/${databaseId}/query`, LEGACY_VERSION);
+    const [legacy, pages] = await Promise.all([
+      this.client.request<{ properties: Record<string, NotionPropertySchema> }>('GET', `/databases/${databaseId}`, undefined, LEGACY_VERSION),
+      this.queryAll(`/databases/${databaseId}/query`, LEGACY_VERSION),
+    ]);
     return [{ databaseId, dataSourceId: null, title: name, entity, origin, schema: schemaFrom(legacy.properties), rows: pages.map(toRow) }];
   }
 
@@ -188,15 +218,14 @@ export class NotionApiSource implements SourceAdapter {
   }
 
   private async readFacts(): Promise<Fact[]> {
-    const facts: Fact[] = [];
-    for (const w of notionConfig.watchedPages) {
+    const results = await mapLimit(notionConfig.watchedPages, CONCURRENCY, async (w): Promise<Fact | null> => {
       try {
         const res = await this.client.request<{ results: { type: string; [k: string]: unknown }[] }>('GET', `/blocks/${w.id}/children?page_size=100`);
         for (const block of res.results) {
           const body = block[block.type] as { rich_text?: unknown } | undefined;
           const text = titleOf(body?.rich_text).trim();
           if (text && w.match.test(text)) {
-            facts.push({
+            return {
               id: `watch-${w.id}`,
               category: w.category as Fact['category'],
               label: w.label,
@@ -204,36 +233,34 @@ export class NotionApiSource implements SourceAdapter {
               sourceTitle: w.title,
               sourceUrl: `https://www.notion.so/${compactId(w.id)}`,
               capturedAt: this.now().toISOString(),
-            });
-            break;
+            };
           }
         }
       } catch {
         /* page not shared with the integration — reported via the Sources map */
       }
-    }
-    return facts;
+      return null;
+    });
+    return results.filter((f): f is Fact => f !== null);
   }
 
   private async readDocuments(): Promise<DocRef[]> {
-    const docs: DocRef[] = [];
-    for (const d of notionConfig.documents) {
+    return mapLimit(notionConfig.documents, CONCURRENCY, async (d): Promise<DocRef> => {
       try {
         const page = await this.client.request<NotionPage>('GET', `/pages/${d.id}`);
         const titleProp = Object.values(page.properties).find((p) => p.type === 'title');
-        docs.push({
+        return {
           id: d.id,
           title: readText(titleProp) ?? d.title,
           url: page.url ?? `https://www.notion.so/${d.id}`,
           path: null,
           lastEditedAt: page.last_edited_time ?? null,
           kind: d.kind as DocRef['kind'],
-        });
+        };
       } catch {
-        docs.push({ id: d.id, title: d.title, url: `https://www.notion.so/${d.id}`, path: null, lastEditedAt: null, kind: d.kind as DocRef['kind'] });
+        return { id: d.id, title: d.title, url: `https://www.notion.so/${d.id}`, path: null, lastEditedAt: null, kind: d.kind as DocRef['kind'] };
       }
-    }
-    return docs;
+    });
   }
 
   async load(): Promise<RawBundle> {
@@ -243,8 +270,9 @@ export class NotionApiSource implements SourceAdapter {
     const configuredIds = new Set(notionConfig.databases.map((d) => compactId(d.id)));
 
     const configured: { id: string; name: string; entity: EntityKind; dataSourceId?: string; required?: boolean }[] = notionConfig.databases;
-    for (const db of configured) {
-      if (db.entity === 'ignore') continue;
+    const activeConfigured = configured.filter((db) => db.entity !== 'ignore');
+
+    const configuredResults = await mapLimit(activeConfigured, CONCURRENCY, async (db): Promise<{ sources: RawDataSource[]; error?: string }> => {
       try {
         let loaded: RawDataSource[] | null = null;
         if (db.dataSourceId) {
@@ -255,44 +283,64 @@ export class NotionApiSource implements SourceAdapter {
             if ((e as NotionApiError).status === 401) throw e;
           }
         }
-        dataSources.push(...(loaded ?? (await this.loadDatabase(db.id, db.name, db.entity, 'configured'))));
+        return { sources: loaded ?? (await this.loadDatabase(db.id, db.name, db.entity, 'configured')) };
       } catch (e) {
         const err = e as NotionApiError;
         // A bad token, or a failing required source, fails the sync so the last good payload stays live.
         if (err.status === 401) throw err;
         const msg = `${db.name}: ${err.status === 404 ? 'not shared with the integration (404)' : err.message}`;
         if (db.required) throw Object.assign(new NotionApiError(msg, err.status ?? 0, err.code ?? 'required_source_failed'), { required: true });
-        errors.push(msg);
+        return { sources: [], error: msg };
       }
+    });
+
+    for (const res of configuredResults) {
+      dataSources.push(...res.sources);
+      if (res.error) errors.push(res.error);
     }
     for (const ds of dataSources) configuredIds.add(compactId(ds.dataSourceId ?? ds.databaseId));
 
-    const unmapped: { id: string; title: string }[] = [];
-    if (notionConfig.autoDiscover) {
+    const discoverAndLoad = async (): Promise<{ sources: RawDataSource[]; unmapped: { id: string; title: string }[]; error?: string }> => {
+      if (!notionConfig.autoDiscover) return { sources: [], unmapped: [] };
       try {
-        for (const ds of await this.discover()) {
+        const discovered = await this.discover();
+        const unmapped: { id: string; title: string }[] = [];
+        const matched: { ds: { id: string; databaseId: string; title: string }; entity: EntityKind }[] = [];
+        for (const ds of discovered) {
           if (configuredIds.has(compactId(ds.databaseId)) || configuredIds.has(compactId(ds.id))) continue;
           const rule = notionConfig.classifyByTitle.find((r) => r.match.test(ds.title));
           if (!rule) {
             unmapped.push({ id: ds.id, title: ds.title });
             continue;
           }
-          const meta = await this.client.request<{ properties: Record<string, NotionPropertySchema> }>('GET', `/data_sources/${ds.id}`);
-          const pages = await this.queryAll(`/data_sources/${ds.id}/query`);
-          dataSources.push({
+          matched.push({ ds, entity: rule.entity });
+        }
+        const sources = await mapLimit(matched, CONCURRENCY, async ({ ds, entity }) => {
+          const [meta, pages] = await Promise.all([
+            this.client.request<{ properties: Record<string, NotionPropertySchema> }>('GET', `/data_sources/${ds.id}`),
+            this.queryAll(`/data_sources/${ds.id}/query`),
+          ]);
+          return {
             databaseId: ds.databaseId,
             dataSourceId: ds.id,
             title: ds.title,
-            entity: rule.entity,
-            origin: 'discovered',
+            entity,
+            origin: 'discovered' as const,
             schema: schemaFrom(meta.properties),
             rows: pages.map(toRow),
-          });
-        }
+          };
+        });
+        return { sources, unmapped };
       } catch (e) {
-        errors.push(`Discovery skipped: ${(e as Error).message}`);
+        return { sources: [], unmapped: [], error: `Discovery skipped: ${(e as Error).message}` };
       }
-    }
+    };
+
+    const [discoveredResult, facts, documents] = await Promise.all([discoverAndLoad(), this.readFacts(), this.readDocuments()]);
+
+    dataSources.push(...discoveredResult.sources);
+    const unmapped = discoveredResult.unmapped;
+    if (discoveredResult.error) errors.push(discoveredResult.error);
 
     // Resolve parent-row titles within each data source (sub-tasks).
     for (const ds of dataSources) {
@@ -307,8 +355,6 @@ export class NotionApiSource implements SourceAdapter {
         if (pid) r.parentTitle = titles.get(compactId(pid)) ?? null;
       }
     }
-
-    const [facts, documents] = await Promise.all([this.readFacts(), this.readDocuments()]);
 
     return {
       source: {
