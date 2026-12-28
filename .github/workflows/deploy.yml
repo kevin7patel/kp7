@@ -5,7 +5,12 @@ name: Deploy app
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**/*.md']
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/sync.yml'
+      - '.github/workflows/notion-check.yml'
   workflow_dispatch:
 
 permissions:
@@ -26,10 +31,38 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+      - name: Restore node_modules cache
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Typecheck, test, and build (parallel)
+        run: |
+          set -u
+          tmp="$(mktemp -d)"
+          npm run typecheck > "$tmp/typecheck.log" 2>&1 & p_typecheck=$!
+          npm test > "$tmp/test.log" 2>&1 & p_test=$!
+          npx vite build > "$tmp/build.log" 2>&1 & p_build=$!
+
+          rc=0
+          for entry in "typecheck:$p_typecheck" "test:$p_test" "build:$p_build"; do
+            name="${entry%%:*}"
+            pid="${entry##*:}"
+            if wait "$pid"; then
+              echo "=== $name: PASSED ==="
+            else
+              echo "::error::$name failed"
+              echo "=== $name: FAILED ==="
+              rc=1
+            fi
+            cat "$tmp/$name.log"
+          done
+          rm -rf "$tmp"
+          exit "$rc"
       - run: bash scripts/publish-pages.sh app
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
