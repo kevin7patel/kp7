@@ -26,7 +26,7 @@ npm run sync -- --source=snapshot   # or with NOTION_TOKEN for live data
 npm run build && npx vite preview --port 4173 &
 npm run screenshots     # light/dark × 1440×900 … 375×667 → .artifacts/; fails on overflow or console errors
 npm run screenshots -- --demo       # every chart with synthetic data
-npm run states          # 17 synthetic freshness/navigation/offline scenarios, in parallel
+npm run states          # 28 synthetic freshness/saved-copy/navigation/offline scenarios, in parallel
 ```
 
 ## Refreshing the snapshot without a token

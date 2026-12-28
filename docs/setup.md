@@ -32,7 +32,7 @@ Node 22.22 / npm 10.9 with one lockfile (`package-lock.json`). Vite 6, React 18,
 | `npm run sync` | pipeline: live Notion with `NOTION_TOKEN`, else the gitignored MCP snapshot | verified on the snapshot (11/11 invariants) |
 | `npm run dev` / `npx vite preview --port 4173` | local app; **Sync now** posts to a same-origin-only `/api/sync` | verified |
 | `npm run screenshots` (`-- --demo`) | 1440×900, 1512×982, 1280×800, iPad, 390×844, 375×667 × light/dark → `.artifacts/` | verified, no overflow/console errors |
-| `npm run states` | 19 synthetic scenarios, including guided key creation/reuse, clipboard fallback and real service-worker offline use | verified |
+| `npm run states` | 28 synthetic scenarios, including guided key creation/reuse, clipboard fallback, the saved copy while checking and real service-worker offline use | verified |
 
 Blockers seen in this cloud session: `api.notion.com` is not on the network allowlist (proxy 403)
 and no `NOTION_TOKEN` exists, so the live adapter is tested only against a mocked API. GitHub push

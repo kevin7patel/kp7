@@ -34,7 +34,7 @@ async function fetchJson<T>(
   return { ok: true, data: (await res.json()) as T, fromCache: isFromCache(res) };
 }
 
-function parseHmac(value: unknown): string | null {
+export function parseHmac(value: unknown): string | null {
   const hmac = typeof value === 'string' ? value.trim() : '';
   return HMAC_RE.test(hmac) ? hmac.toLowerCase() : null;
 }
@@ -78,8 +78,8 @@ export async function fetchDashboardResource(
     }
   }
 
-  // 2) Subsequent encrypted refresh: check tiny 64 B content.hmac before re-downloading dashboard.enc.json.
-  if (state.mode === 'encrypted' && state.hasPayload && state.lastHmac !== null) {
+  // 2) Encrypted payload already open (only those have a lastHmac): check tiny 64 B content.hmac before re-downloading dashboard.enc.json.
+  if (state.hasPayload && state.lastHmac !== null) {
     const h = await fetchHmac(fetchImpl);
     if (h?.hmac === state.lastHmac) {
       return { kind: 'unchanged', hmac: h.hmac, fromCache: h.fromCache };
