@@ -1,6 +1,7 @@
 /** Timezone-aware day arithmetic on YYYY-MM-DD "day keys". No dependencies. */
 
 const fmtCache = new Map<string, Intl.DateTimeFormat>();
+const hourFmtCache = new Map<string, Intl.DateTimeFormat>();
 
 function dayFormatter(tz: string): Intl.DateTimeFormat {
   let f = fmtCache.get(tz);
@@ -31,8 +32,12 @@ export function isValidDateString(value: string): boolean {
 }
 
 export function hourInTz(iso: string, tz: string): number {
-  const h = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' }).format(new Date(iso));
-  return Number(h);
+  let f = hourFmtCache.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' });
+    hourFmtCache.set(tz, f);
+  }
+  return Number(f.format(new Date(iso)));
 }
 
 function toUtc(key: string): Date {
