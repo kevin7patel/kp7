@@ -146,4 +146,40 @@ describe('NotionApiSource bounded concurrency & determinism', () => {
     expect((caught as NotionApiError & { required?: boolean }).required).toBe(true);
     expect((caught as NotionApiError).message).toMatch(/Projects/);
   });
+
+  it('preserves healthy discovered sources and unmapped entries when another discovered source fails with 404', async () => {
+    const mock = createNotionMock(DAYS);
+    const fetchPartialDiscovery = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input).replace('https://api.notion.com/v1', '');
+      if (url === '/search') {
+        return new Response(
+          JSON.stringify({
+            results: [
+              { object: 'data_source', id: 'ds-broken-workouts', title: [{ plain_text: 'Workouts' }], parent: { database_id: 'dbbroken' } },
+              { object: 'data_source', id: 'ds-log', title: [{ plain_text: 'Daily Log' }], parent: { database_id: 'dblog' } },
+              { object: 'data_source', id: 'ds-misc', title: [{ plain_text: 'Recipes' }], parent: { database_id: 'dbmisc' } },
+            ],
+            has_more: false,
+            next_cursor: null,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('/data_sources/ds-broken-workouts')) {
+        return new Response(JSON.stringify({ code: 'object_not_found', message: 'Could not find data source.' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return mock.fetchImpl(input, init);
+    }) as typeof fetch;
+
+    const bundle = await new NotionApiSource('secret_test', () => NOW, fetchPartialDiscovery).load();
+
+    // Healthy discovered source ('Daily Log') and unmapped entry ('Recipes') are preserved.
+    expect(bundle.dataSources.some((d) => d.origin === 'discovered' && d.title === 'Daily Log')).toBe(true);
+    expect(bundle.unmapped).toEqual([{ id: 'ds-misc', title: 'Recipes' }]);
+    // The failing discovered source is reported in errors without wiping out the rest of discovery.
+    expect(bundle.errors.some((e) => e.includes('Workouts') && e.includes('404'))).toBe(true);
+  });
 });

@@ -300,47 +300,67 @@ export class NotionApiSource implements SourceAdapter {
     }
     for (const ds of dataSources) configuredIds.add(compactId(ds.dataSourceId ?? ds.databaseId));
 
-    const discoverAndLoad = async (): Promise<{ sources: RawDataSource[]; unmapped: { id: string; title: string }[]; error?: string }> => {
-      if (!notionConfig.autoDiscover) return { sources: [], unmapped: [] };
+    const discoverAndLoad = async (): Promise<{ sources: RawDataSource[]; unmapped: { id: string; title: string }[]; errors: string[] }> => {
+      if (!notionConfig.autoDiscover) return { sources: [], unmapped: [], errors: [] };
+      let discovered: { id: string; databaseId: string; title: string }[];
       try {
-        const discovered = await this.discover();
-        const unmapped: { id: string; title: string }[] = [];
-        const matched: { ds: { id: string; databaseId: string; title: string }; entity: EntityKind }[] = [];
-        for (const ds of discovered) {
-          if (configuredIds.has(compactId(ds.databaseId)) || configuredIds.has(compactId(ds.id))) continue;
-          const rule = notionConfig.classifyByTitle.find((r) => r.match.test(ds.title));
-          if (!rule) {
-            unmapped.push({ id: ds.id, title: ds.title });
-            continue;
-          }
-          matched.push({ ds, entity: rule.entity });
+        discovered = await this.discover();
+      } catch (e) {
+        if ((e as NotionApiError).status === 401) throw e;
+        return { sources: [], unmapped: [], errors: [`Discovery skipped: ${(e as Error).message}`] };
+      }
+
+      const unmapped: { id: string; title: string }[] = [];
+      const matched: { ds: { id: string; databaseId: string; title: string }; entity: EntityKind }[] = [];
+      for (const ds of discovered) {
+        if (configuredIds.has(compactId(ds.databaseId)) || configuredIds.has(compactId(ds.id))) continue;
+        const rule = notionConfig.classifyByTitle.find((r) => r.match.test(ds.title));
+        if (!rule) {
+          unmapped.push({ id: ds.id, title: ds.title });
+          continue;
         }
-        const sources = await mapLimit(matched, CONCURRENCY, async ({ ds, entity }) => {
+        matched.push({ ds, entity: rule.entity });
+      }
+
+      const loaded = await mapLimit(matched, CONCURRENCY, async ({ ds, entity }): Promise<{ source?: RawDataSource; error?: string }> => {
+        try {
           const [meta, pages] = await Promise.all([
             this.client.request<{ properties: Record<string, NotionPropertySchema> }>('GET', `/data_sources/${ds.id}`),
             this.queryAll(`/data_sources/${ds.id}/query`),
           ]);
           return {
-            databaseId: ds.databaseId,
-            dataSourceId: ds.id,
-            title: ds.title,
-            entity,
-            origin: 'discovered' as const,
-            schema: schemaFrom(meta.properties),
-            rows: pages.map(toRow),
+            source: {
+              databaseId: ds.databaseId,
+              dataSourceId: ds.id,
+              title: ds.title,
+              entity,
+              origin: 'discovered' as const,
+              schema: schemaFrom(meta.properties),
+              rows: pages.map(toRow),
+            },
           };
-        });
-        return { sources, unmapped };
-      } catch (e) {
-        return { sources: [], unmapped: [], error: `Discovery skipped: ${(e as Error).message}` };
+        } catch (e) {
+          const err = e as NotionApiError;
+          if (err.status === 401) throw err;
+          const msg = `${ds.title}: ${err.status === 404 ? 'not shared with the integration (404)' : err.message}`;
+          return { error: msg };
+        }
+      });
+
+      const sources: RawDataSource[] = [];
+      const discoveryErrors: string[] = [];
+      for (const res of loaded) {
+        if (res.source) sources.push(res.source);
+        if (res.error) discoveryErrors.push(res.error);
       }
+      return { sources, unmapped, errors: discoveryErrors };
     };
 
     const [discoveredResult, facts, documents] = await Promise.all([discoverAndLoad(), this.readFacts(), this.readDocuments()]);
 
     dataSources.push(...discoveredResult.sources);
     const unmapped = discoveredResult.unmapped;
-    if (discoveredResult.error) errors.push(discoveredResult.error);
+    errors.push(...discoveredResult.errors);
 
     // Resolve parent-row titles within each data source (sub-tasks).
     for (const ds of dataSources) {
