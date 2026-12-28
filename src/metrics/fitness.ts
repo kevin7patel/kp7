@@ -17,7 +17,11 @@ export interface PersonalRecord {
 
 function sessionsByDay(ws: Workout[]): Map<string, Workout[]> {
   const m = new Map<string, Workout[]>();
-  for (const w of ws.filter(counts)) m.set(w.date, [...(m.get(w.date) ?? []), w]);
+  for (const w of ws.filter(counts)) {
+    const list = m.get(w.date);
+    if (list) list.push(w);
+    else m.set(w.date, [w]);
+  }
   return m;
 }
 
@@ -51,21 +55,21 @@ export function personalRecords(ctx: MetricContext, limit = 6): PersonalRecord[]
 }
 
 export function exerciseTrends(ctx: MetricContext, top = 3): { exercise: string; series: { date: string; value: number | null }[] }[] {
-  const byEx = new Map<string, { date: string; value: number }[]>();
+  const byEx = new Map<string, Map<string, { date: string; value: number }>>();
   for (const w of ctx.e.workouts.filter(counts)) {
     for (const x of w.exercises) {
       if (x.weight == null) continue;
-      const list = byEx.get(x.exercise) ?? [];
-      const existing = list.find((p) => p.date === w.date);
+      let points = byEx.get(x.exercise);
+      if (!points) byEx.set(x.exercise, (points = new Map()));
+      const existing = points.get(w.date);
       if (existing) existing.value = Math.max(existing.value, x.weight);
-      else list.push({ date: w.date, value: x.weight });
-      byEx.set(x.exercise, list);
+      else points.set(w.date, { date: w.date, value: x.weight });
     }
   }
   return [...byEx.entries()]
-    .sort((a, b) => b[1].length - a[1].length)
+    .sort((a, b) => b[1].size - a[1].size)
     .slice(0, top)
-    .map(([exercise, pts]) => ({ exercise, series: pts.sort((a, b) => a.date.localeCompare(b.date)) }));
+    .map(([exercise, pts]) => ({ exercise, series: [...pts.values()].sort((a, b) => a.date.localeCompare(b.date)) }));
 }
 
 export function fitnessMetrics(ctx: MetricContext): Record<string, MetricValue> {
