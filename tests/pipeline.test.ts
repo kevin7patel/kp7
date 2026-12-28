@@ -232,4 +232,43 @@ describe('MCP snapshot adapter', () => {
     expect(result.payload!.entities.tasks[0]!.priorityRank).toBe(1);
     expect(result.payload!.entities.tasks[0]!.nextAction).toBe('Check Example.com first'); // Markdown links → plain text, like the API
   });
+
+  it('fetches Notion databases concurrently while preserving configured order', async () => {
+    const { NotionApiSource } = await import('../src/pipeline/sources/notionApi');
+    const { notionConfig } = await import('../config/notion.config');
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const fakeFetch: typeof fetch = async (input) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight--;
+      const url = String(input);
+      if (url.endsWith('/search')) {
+        return new Response(JSON.stringify({ results: [], has_more: false, next_cursor: null }), { status: 200 });
+      }
+      if (url.includes('/query')) {
+        return new Response(JSON.stringify({ results: [], has_more: false, next_cursor: null }), { status: 200 });
+      }
+      if (url.includes('/data_sources/')) {
+        return new Response(JSON.stringify({ properties: {} }), { status: 200 });
+      }
+      if (url.includes('/blocks/')) {
+        return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      }
+      if (url.includes('/pages/')) {
+        return new Response(JSON.stringify({ object: 'page', id: 'p1', properties: {} }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    };
+
+    const source = new NotionApiSource('test-token', () => NOW, fakeFetch);
+    const bundle = await source.load();
+    const expectedNames = notionConfig.databases.filter((d) => d.entity !== 'ignore').map((d) => d.name);
+
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(bundle.dataSources.map((d) => d.title)).toEqual(expectedNames);
+    expect(bundle.documents).toHaveLength(notionConfig.documents.length);
+  });
 });
