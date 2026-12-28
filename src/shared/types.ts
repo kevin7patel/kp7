@@ -281,7 +281,7 @@ export interface DashboardPayload {
 
 /** Encrypted envelope published to static hosting (the repo is public). */
 export interface EncryptedEnvelope {
-  v: 1;
+  v: 1 | 2;
   alg: 'AES-256-GCM';
   iv: string;
   ct: string;
