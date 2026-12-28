@@ -12,7 +12,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { dashboardConfig } from '../../config/dashboard.config';
 import { decryptJson, encryptJson, hmacHex } from '../shared/crypto';
-import type { DashboardPayload, StageResult } from '../shared/types';
+import type { DashboardPayload, EncryptedEnvelope, StageResult } from '../shared/types';
 import { computeDashboard } from '../metrics';
 import { normalize } from './normalize';
 import { buildSourceMap } from './sourceMap';
@@ -138,7 +138,8 @@ export async function runPipeline(o: RunOptions): Promise<RunResult> {
       const hashPath = join(o.outDir, 'publish', 'content.hmac');
       const previous = existsSync(hashPath) ? (await readFile(hashPath, 'utf8')).trim() : null;
       changed = previous !== contentHash;
-      await writeFile(encPath, JSON.stringify(await encryptJson(payload, o.key, payload.generatedAt)));
+      const envelope: EncryptedEnvelope = { ...(await encryptJson(payload, o.key, payload.generatedAt)), contentHmac: contentHash };
+      await writeFile(encPath, JSON.stringify(envelope));
       await writeFile(hashPath, contentHash);
       published = true;
       return { value: null, detail: `encrypted payload written (${changed ? 'content changed' : 'no content change'})` };

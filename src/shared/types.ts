@@ -286,6 +286,8 @@ export interface EncryptedEnvelope {
   iv: string;
   ct: string;
   generatedAt: string;
+  /** Same keyed hash as data/content.hmac, carried here so it always describes this ciphertext. Absent on older envelopes. */
+  contentHmac?: string;
 }
 
 /** A computed, display-ready metric with full provenance metadata. */
