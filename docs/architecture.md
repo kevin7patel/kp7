@@ -78,6 +78,8 @@ repository (GitHub Pages on private repos needs a paid plan, so it requires his 
 ## Freshness states (sync pill + banner)
 `live` · `snapshot` (Claude-captured, not live; structured or titles-only) · `stale` (no successful sync in 90 min) · `error`
 (latest scheduled run failed; last good data shown) · `offline` (cached data) · `locked` (key needed) · `demo`.
+A payload that a good key cannot open is `error` with its own message, never “wrong key”: browser without gzip
+support, envelope newer than the open app, or damaged data. The saved key is kept.
 
 ## Design system
 "Performance lab" look (v2): semantic tokens in `src/app/styles/tokens.css`, presentation layer in

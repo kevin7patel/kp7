@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   b64urlToBytes,
   bytesToB64url,
@@ -85,16 +85,24 @@ describe('crypto v2 gzip envelope', () => {
     expect(await decryptJson(env, key)).toEqual(input);
   });
 
-  it('rejects wrong key, unsupported version, and corrupt compressed stream with DecryptError', async () => {
+  it('says why a payload cannot be opened, and blames the key only when it is wrong', async () => {
     const key = generateKey();
     const env = await encryptJson({ ok: true }, key, '2026-10-02T00:00:00Z');
 
     // Wrong key
     await expect(decryptJson(env, generateKey())).rejects.toBeInstanceOf(DecryptError);
+    await expect(decryptJson(env, generateKey())).rejects.toMatchObject({ reason: 'badkey' });
+    // Malformed keys: wrong length, not base64url
+    await expect(decryptJson(env, 'AAAA')).rejects.toMatchObject({ reason: 'badkey' });
+    await expect(decryptJson(env, '%%%')).rejects.toMatchObject({ reason: 'badkey' });
 
     // Unsupported version (v: 3)
     const v3 = { ...env, v: 3 } as unknown as EncryptedEnvelope;
-    await expect(decryptJson(v3, key)).rejects.toBeInstanceOf(DecryptError);
+    await expect(decryptJson(v3, key)).rejects.toMatchObject({ reason: 'oldapp' });
+
+    // Malformed envelope: never reaches the key check
+    await expect(decryptJson({ ...env, ct: '%%%' }, key)).rejects.toMatchObject({ reason: 'baddata' });
+    await expect(decryptJson({ ...env, iv: 'AAAA' }, key)).rejects.toMatchObject({ reason: 'baddata' });
 
     // Corrupt compressed stream encrypted under the valid key with v: 2
     const rawKey = await globalThis.crypto.subtle.importKey(
@@ -115,7 +123,22 @@ describe('crypto v2 gzip envelope', () => {
       ct: bytesToB64url(ct),
       generatedAt: '2026-10-02T00:00:00Z',
     };
-    await expect(decryptJson(corruptV2, key)).rejects.toBeInstanceOf(DecryptError);
+    await expect(decryptJson(corruptV2, key)).rejects.toMatchObject({ reason: 'baddata' });
+  });
+
+  describe('without DecompressionStream', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('reports an old browser for a good key, and still a wrong key for a wrong one', async () => {
+      const key = generateKey();
+      const env = await encryptJson({ ok: true }, key, '2026-10-02T00:00:00Z');
+      const legacy = await encryptLegacyV1({ legacy: true }, key, '2026-10-02T00:00:00Z');
+      vi.stubGlobal('DecompressionStream', undefined);
+
+      await expect(decryptJson(env, key)).rejects.toMatchObject({ reason: 'oldbrowser' });
+      await expect(decryptJson(env, generateKey())).rejects.toMatchObject({ reason: 'badkey' });
+      expect(await decryptJson(legacy, key)).toEqual({ legacy: true });
+    });
   });
 
   it('compresses a realistic 212-task payload to < 35% of v: 1 size', async () => {

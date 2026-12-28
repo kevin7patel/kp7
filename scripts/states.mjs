@@ -25,12 +25,13 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 const queue = [];
 const scenario = (name, spec) => queue.push(() => runScenario(name, spec));
 
-async function runScenario(name, { plain, encrypted, gh, storage = {}, hash = '#/today', viewport = { width: 1280, height: 860 }, act, expect: checks }) {
+async function runScenario(name, { plain, encrypted, gh, init, storage = {}, hash = '#/today', viewport = { width: 1280, height: 860 }, act, expect: checks }) {
   // Service workers are blocked here so network mocks apply; the real SW is tested separately below.
   const ctx = await browser.newContext({ viewport, timezoneId: 'America/Chicago', serviceWorkers: 'block' });
   await ctx.addInitScript((s) => {
     for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v);
   }, storage);
+  if (init) await ctx.addInitScript(init);
   await ctx.route('**/data/dashboard.json*', (r) => r.fulfill(plain ? json(plain) : notFound));
   await ctx.route('**/data/dashboard.enc.json*', (r) => r.fulfill(encrypted ? json(encrypted) : notFound));
   await ctx.route('https://api.github.com/**', (r) => r.fulfill(gh ? json(gh) : json({ workflow_runs: [] })));
@@ -104,6 +105,25 @@ scenario('wrong-key', {
   encrypted: enc,
   storage: { 'kp7.dataKey': 'A'.repeat(43) },
   expect: { 'bad key message': (p) => text(p, 'can’t unlock this data') },
+});
+
+// A good key that cannot open the payload for another reason is never called wrong, and is kept.
+const keyKept = {
+  'no wrong-key message': async (p) => (await p.getByText('can’t unlock this data').count()) === 0 && (await p.getByLabel('Dashboard key').count()) === 0,
+  'saved key kept': async (p) => (await p.evaluate(() => localStorage.getItem('kp7.dataKey'))) === key,
+};
+
+scenario('old-browser', {
+  encrypted: enc,
+  storage: { 'kp7.dataKey': key },
+  init: () => delete window.DecompressionStream,
+  expect: { 'old browser message': (p) => text(p, 'This browser is too old to open the dashboard'), 'pill agrees': async (p) => /Browser too old/.test(await pill(p)), ...keyKept },
+});
+
+scenario('newer-format', {
+  encrypted: { ...JSON.parse(enc), v: 3 },
+  storage: { 'kp7.dataKey': key },
+  expect: { 'reload message': (p) => text(p, 'Reload to update the dashboard'), 'pill agrees': async (p) => /Update needed/.test(await pill(p)), ...keyKept },
 });
 
 scenario('unlock-link', {
