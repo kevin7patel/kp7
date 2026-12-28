@@ -70,6 +70,7 @@ export class NotionClient {
     private readonly token: string,
     private readonly fetchImpl: Fetch = fetch,
     private readonly version: string = notionConfig.apiVersion,
+    private readonly sleepImpl: (ms: number) => Promise<unknown> = sleep,
   ) {}
 
   async request<T>(method: 'GET' | 'POST', path: string, body?: unknown, version = this.version): Promise<T> {
@@ -87,7 +88,7 @@ export class NotionClient {
       const retryable = res.status === 429 || res.status >= 500;
       if (retryable && attempt < 4) {
         const retryAfter = Number(res.headers.get('retry-after'));
-        await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt);
+        await this.sleepImpl(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt);
         continue;
       }
       let code = 'http_error';
@@ -135,8 +136,9 @@ export class NotionApiSource implements SourceAdapter {
     token: string,
     private readonly now: () => Date = () => new Date(),
     fetchImpl: Fetch = fetch,
+    sleepImpl: (ms: number) => Promise<unknown> = sleep,
   ) {
-    this.client = new NotionClient(token, fetchImpl);
+    this.client = new NotionClient(token, fetchImpl, notionConfig.apiVersion, sleepImpl);
   }
 
   private async queryAll(path: string, version?: string): Promise<NotionPage[]> {

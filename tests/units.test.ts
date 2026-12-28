@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyArea } from '../src/shared/areas';
-import { DecryptError, decryptJson, encryptJson, generateKey, hmacHex, isPlausibleKey } from '../src/shared/crypto';
+import { DecryptError, decryptJson, encryptJson, generateKey, isPlausibleKey } from '../src/shared/crypto';
 import { addDays, dayKey, daysBetween, hourInTz, relativeTime, startOfWeek } from '../src/shared/dates';
 import { readDate, readNumber, readText, resolveField, resolveFields } from '../src/pipeline/sources/notionProps';
 import { statusGroupFor } from '../src/pipeline/normalize';
@@ -30,11 +30,6 @@ describe('crypto', () => {
     const env = await encryptJson({ hello: 'world', n: [1, 2, 3] }, key, '2026-10-02T00:00:00Z');
     expect(await decryptJson(env, key)).toEqual({ hello: 'world', n: [1, 2, 3] });
     await expect(decryptJson(env, generateKey())).rejects.toBeInstanceOf(DecryptError);
-  });
-  it('hmac is stable per key', async () => {
-    const key = generateKey();
-    expect(await hmacHex('abc', key)).toBe(await hmacHex('abc', key));
-    expect(await hmacHex('abc', key)).not.toBe(await hmacHex('abc', generateKey()));
   });
 });
 

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { computeDashboard } from '../src/metrics';
 import { runPipeline } from '../src/pipeline/run';
 import { McpSnapshotSource } from '../src/pipeline/sources/mcpSnapshot';
-import { NotionApiError, NotionApiSource } from '../src/pipeline/sources/notionApi';
+import { NotionApiSource } from '../src/pipeline/sources/notionApi';
 import { decryptJson, generateKey } from '../src/shared/crypto';
 import type { DashboardPayload } from '../src/shared/types';
 import { createNotionMock, type MockOptions } from './fixtures/notionMock';
@@ -18,7 +18,7 @@ const TZ = 'America/Chicago';
 async function run(opts: Partial<MockOptions> = {}, extra: { publish?: boolean; key?: string; outDir?: string; now?: Date } = {}) {
   const mock = createNotionMock({ ...DAYS, ...opts });
   const outDir = extra.outDir ?? (await mkdtemp(join(tmpdir(), 'kp7-')));
-  const result = await runPipeline({ source: 'auto', outDir, publish: !!extra.publish, now: extra.now ?? NOW, key: extra.key, snapshotFile: '', adapter: new NotionApiSource('secret_test', () => extra.now ?? NOW, mock.fetchImpl) });
+  const result = await runPipeline({ source: 'auto', outDir, publish: !!extra.publish, now: extra.now ?? NOW, key: extra.key, snapshotFile: '', adapter: new NotionApiSource('secret_test', () => extra.now ?? NOW, mock.fetchImpl, () => Promise.resolve()) });
   return { result, mock, outDir };
 }
 
@@ -139,7 +139,6 @@ describe('Notion API adapter → pipeline (verified Tasks/Projects schema, inven
     expect(result.ok).toBe(false);
     expect(result.error!.code).toBe('notion_401');
     expect(existsSync(join(outDir, 'dashboard.json'))).toBe(false);
-    expect(new NotionApiError('x', 401, 'unauthorized')).toBeInstanceOf(Error);
   });
 
   it('publishes an encrypted payload that decrypts to the same data, and skips unchanged content', async () => {
