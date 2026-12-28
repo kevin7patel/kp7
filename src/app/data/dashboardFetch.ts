@@ -82,7 +82,9 @@ export async function fetchDashboardResource(
       if (h.hmac === state.lastHmac) {
         return { kind: 'unchanged', hmac: h.hmac, fromCache: h.fromCache };
       }
-      nextHmac = h.hmac;
+      if (!h.fromCache) {
+        nextHmac = h.hmac;
+      }
     }
   }
 
@@ -95,7 +97,8 @@ export async function fetchDashboardResource(
     kind: 'encrypted',
     data: enc.data,
     fromCache: enc.fromCache,
-    hmac: nextHmac,
-    needBackgroundHmac: !checkedHmac && state.lastHmac === null,
+    // Never bind a newly fetched HMAC to a cached offline fallback envelope (they may not match).
+    hmac: enc.fromCache ? null : nextHmac,
+    needBackgroundHmac: !enc.fromCache && !checkedHmac && state.lastHmac === null,
   };
 }

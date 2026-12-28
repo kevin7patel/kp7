@@ -192,4 +192,47 @@ describe('dashboard fetch strategy', () => {
       });
     }
   });
+
+  it('does not bind a new HMAC or trigger background HMAC when dashboard.enc.json comes from offline cache fallback', async () => {
+    // Refresh scenario: content.hmac returns new HMAC_B online, but dashboard.enc.json falls back to SW cache (old payload).
+    const refreshFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('data/content.hmac')) return textResponse(`${HMAC_B}\n`);
+      if (url.startsWith('data/dashboard.enc.json')) return jsonResponse(MOCK_ENC, { 'x-kp7-from-cache': '1' });
+      return textResponse('not found', 404);
+    }) as typeof fetch;
+
+    const refreshResult = await fetchDashboardResource(
+      { mode: 'encrypted', hasPayload: true, lastHmac: HMAC_A },
+      { hostname: 'kevin7patel.github.io', fetchImpl: refreshFetch },
+    );
+
+    expect(refreshResult).toEqual({
+      kind: 'encrypted',
+      data: MOCK_ENC,
+      fromCache: true,
+      hmac: null,
+      needBackgroundHmac: false,
+    });
+
+    // Cold load scenario: dashboard.enc.json comes from SW offline cache -> do not trigger background fetchHmac().
+    const coldFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('data/dashboard.enc.json')) return jsonResponse(MOCK_ENC, { 'x-kp7-from-cache': '1' });
+      return textResponse('not found', 404);
+    }) as typeof fetch;
+
+    const coldResult = await fetchDashboardResource(
+      { mode: null, hasPayload: false, lastHmac: null },
+      { hostname: 'kevin7patel.github.io', fetchImpl: coldFetch },
+    );
+
+    expect(coldResult).toEqual({
+      kind: 'encrypted',
+      data: MOCK_ENC,
+      fromCache: true,
+      hmac: null,
+      needBackgroundHmac: false,
+    });
+  });
 });
