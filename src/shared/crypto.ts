@@ -15,7 +15,7 @@ const subtle = (): SubtleCrypto => {
   return c.subtle;
 };
 
-function bytesToB64url(bytes: Uint8Array): string {
+export function bytesToB64url(bytes: Uint8Array): string {
   let bin = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -24,7 +24,7 @@ function bytesToB64url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
+export function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
   const norm = s.trim().replace(/-/g, '+').replace(/_/g, '/');
   const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
   const bin = atob(norm + pad);

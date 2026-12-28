@@ -3,7 +3,7 @@
 // + bundle covers it without running tsc twice). Every check finishes and prints its full log.
 import { spawn } from 'node:child_process';
 
-const checks = { lint: 'npm run lint', typecheck: 'npm run typecheck', test: 'npm test', build: 'npx --no-install vite build' };
+const checks = { lint: 'npm run lint', typecheck: 'npm run typecheck', knip: 'npm run knip', test: 'npm test', build: 'npx --no-install vite build' };
 const seconds = (since) => `${((Date.now() - since) / 1000).toFixed(1)}s`;
 const start = Date.now();
 

@@ -17,9 +17,9 @@ const opts = (...names: string[]) => ({ options: names.map((name, i) => ({ id: `
 const TASKS_DB = 'fa4ae1d8bafd4aa6bfc4faf35cbb1599';
 const PROJECTS_DB = '35b1e5ca4ec9453392f548e8955323d5';
 const GOALS_DB = '32d38b58768580eb878ac592696f61f3';
-const TASKS_DS = 'ed47cf5c-9013-48bd-8c76-d3fd8806caff';
-const PROJECTS_DS = 'a862fc2e-e045-45a0-972b-6592df011baa';
-const GOALS_DS = '32d38b58-7685-8064-90bb-000b08e4d5ae';
+export const TASKS_DS = 'ed47cf5c-9013-48bd-8c76-d3fd8806caff';
+export const PROJECTS_DS = 'a862fc2e-e045-45a0-972b-6592df011baa';
+export const GOALS_DS = '32d38b58-7685-8064-90bb-000b08e4d5ae';
 
 export interface MockOptions {
   today: string;

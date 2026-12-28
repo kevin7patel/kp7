@@ -2,7 +2,7 @@
 // Network is intercepted, so no real data or GitHub access is needed.
 //   npx tsx scripts/make-fixtures.ts && node scripts/states.mjs [baseUrl] [--jobs=12]
 // Every scenario has its own browser context and mostly waits, so they run in parallel; results print in file order.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright-core';
 
@@ -244,33 +244,33 @@ scenario('area-filter', {
 
 // Real service worker + real preview server: load online, go offline, refresh → cached data, honestly labelled.
 queue.push(async () => {
+  const localPlain = '.data/dashboard.json';
+  const createdTempPlain = !existsSync(localPlain);
+  if (createdTempPlain) writeFileSync(localPlain, JSON.stringify(withCaptured(hoursAgo(0.1))));
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: 'America/Chicago' });
-  const swPlain = withCaptured(hoursAgo(0.1));
-  await ctx.route('**/data/dashboard.json*', (r) => r.fulfill(json(swPlain)));
-  await ctx.route('**/data/dashboard.enc.json*', (r) => r.fulfill(notFound));
-  await ctx.route('https://api.github.com/**', (r) => r.fulfill(json({ workflow_runs: [] })));
-  const page = await ctx.newPage();
-  const failures = [];
-  await page.goto(base + '#/today', { waitUntil: 'networkidle' });
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  await page.reload({ waitUntil: 'networkidle' }); // now controlled by the SW, which caches data
-  await page.waitForTimeout(500);
-  await ctx.unroute('**/data/dashboard.json*');
-  await ctx.unroute('**/data/dashboard.enc.json*');
-  await ctx.unroute('https://api.github.com/**');
-  await ctx.setOffline(true);
-  await page.getByRole('button', { name: 'Sync now' }).click();
-  await page.waitForTimeout(1200);
-  if (!/Offline/.test(await page.locator('.sync').first().innerText())) failures.push('pill not Offline');
-  if ((await page.locator('section.card.stat').count()) === 0) failures.push('cached data not shown');
-  await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined); // app shell must load offline
-  await page.waitForTimeout(1200);
-  if (!(await page.locator('.sidebar').isVisible())) failures.push('app shell did not load offline');
-  await page.screenshot({ path: `${out}/service-worker-offline.png` });
-  await ctx.close();
-  return { name: 'service-worker-offline', ok: failures.length === 0, failures };
+  try {
+    const page = await ctx.newPage();
+    const failures = [];
+    await page.goto(base + '#/today', { waitUntil: 'networkidle' });
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await page.reload({ waitUntil: 'networkidle' }); // now controlled by the SW, which caches data
+    await page.waitForTimeout(500);
+    await ctx.setOffline(true);
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    await page.waitForTimeout(1200);
+    if (!/Offline/.test(await page.locator('.sync').first().innerText())) failures.push('pill not Offline');
+    if ((await page.locator('section.card.stat').count()) === 0) failures.push('cached data not shown');
+    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined); // app shell must load offline
+    await page.waitForTimeout(1200);
+    if (!(await page.locator('.sidebar').isVisible())) failures.push('app shell did not load offline');
+    await page.screenshot({ path: `${out}/service-worker-offline.png` });
+    return { name: 'service-worker-offline', ok: failures.length === 0, failures };
+  } finally {
+    await ctx.close();
+    if (createdTempPlain) rmSync(localPlain, { force: true });
+  }
 });
 
 const results = [];
