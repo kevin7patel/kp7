@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { DashState, useDashboard } from '../data/useDashboard';
 import { UNREADABLE } from '../data/unreadable';
 import { Icon } from '../components/Icon';
+import { ReloadButton } from '../components/ReloadButton';
 
 /** Shown when there is no data to render: loading, locked, wrong key, unreadable, or nothing published. */
 export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeof useDashboard> }) {
@@ -66,9 +67,7 @@ export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeo
           </div>
           <p style={{ color: 'var(--text-2)', fontSize: 14, marginTop: 0 }}>{detail} Your dashboard key is still saved on this device; there is no need to enter it again.</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn primary" onClick={() => location.reload()}>
-              Reload
-            </button>
+            <ReloadButton className="btn primary" />
             <button className="btn" onClick={() => dash.setDemo(true)}>
               Preview with demo data
             </button>
