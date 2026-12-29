@@ -104,9 +104,11 @@ It keeps the previous build for open tabs and leaves the encrypted data cache
 intact. Keep Vite's relative `./assets/` links when changing the build.
 
 The next visit uses the update. A visible tab can offer Reload when it detects
-a different saved build. A browser reload waits up to eight seconds for an
-update, then falls back to the saved page. Missing assets leave the old page
+a different saved build. The app's Reload buttons wait up to eight seconds for an
+update, then fall back to the saved page. Use `ReloadButton`, not
+`location.reload()`: Safari does not tell the worker that a visit is a reload.
+Chrome does, so its own reload also waits; in Safari a second one may be needed. Missing assets leave the old page
 in place. A complete build that crashes at runtime can still be cached.
-To recover, deploy a working build, then reload online or reopen after the
-background check finishes. If the worker itself fails, publish a corrected
+To recover, deploy a working build, then reload online (twice in Safari) or reopen after
+the background check finishes. If the worker itself fails, publish a corrected
 `sw.js` at the same URL. Avoid clearing site data because it holds the local key.

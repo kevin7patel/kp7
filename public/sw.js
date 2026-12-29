@@ -1,7 +1,8 @@
 /* Command Center service worker.
  * - App page: answered from the saved copy at once, then refreshed in the background, so a new
  *   deploy shows on the next open (the page offers a reload sooner, see src/app/data/appUpdate.ts).
- *   A reload waits for that refresh first, for up to eight seconds.
+ *   The app's Reload buttons, and a browser reload where the browser marks one, wait up to eight
+ *   seconds for that refresh first.
  * - Hashed /assets and icons: cache-first.
  * - Data (data/*.json): network-first, fall back to the last cached copy when offline.
  *   The cached data file is the *encrypted* envelope on public hosting.
@@ -105,12 +106,18 @@ function refreshShell() {
   return updating;
 }
 
-// Browsers mark a reload by asking for the page past the HTTP cache.
+// Chrome marks a reload by asking for the page past the HTTP cache. Safari does not (seen on iOS 27.3),
+// so the app's own buttons ask for the update by message before they reload.
 const isReload = (request) => ['no-cache', 'reload', 'no-store'].includes(request.cache);
 
-async function openApp(request) {
+// Only the requesting document has already waited. A tab can close before it
+// reloads, so expire the entry even if no replacement navigation ever arrives.
+const waitedClients = new Set();
+
+async function openApp(request, replacesClientId) {
+  const waited = waitedClients.delete(replacesClientId);
   // Pressing Reload means "get me the new one": give the update time to finish (the old page stays on screen).
-  if (isReload(request)) await Promise.race([refreshShell(), new Promise((done) => setTimeout(done, RELOAD_WAIT_MS))]);
+  if (isReload(request) && !waited) await Promise.race([refreshShell(), new Promise((done) => setTimeout(done, RELOAD_WAIT_MS))]);
   const saved = LOCAL ? undefined : await savedPage().catch(() => undefined);
   if (saved) return saved;
   try {
@@ -140,7 +147,7 @@ self.addEventListener('fetch', (event) => {
       event.respondWith(fetch(req).catch(async (err) => (await savedPage()) ?? Promise.reject(err)));
       return;
     }
-    event.respondWith(openApp(req));
+    event.respondWith(openApp(req, event.replacesClientId));
     event.waitUntil(refreshShell());
     return;
   }
@@ -168,6 +175,15 @@ self.addEventListener('fetch', (event) => {
 
 // A page asks which build is saved now, to tell the user when it is running an older one.
 self.addEventListener('message', (event) => {
+  if (event.data === 'kp7-update') {
+    const id = event.source?.id;
+    if (id) {
+      waitedClients.add(id);
+      setTimeout(() => waitedClients.delete(id), RELOAD_WAIT_MS + 2000);
+    }
+    event.waitUntil(refreshShell().then(() => event.ports[0]?.postMessage('done')));
+    return;
+  }
   if (event.data !== 'kp7-shell?') return;
   event.waitUntil(
     (async () => {

@@ -16,6 +16,34 @@ function pageAssets(): string[] {
     .filter((url) => url.includes('/assets/'));
 }
 
+const UPDATE_WAIT_MS = 8_000;
+
+/** Reload into the newest build: one press must be enough, and Safari gives the worker no sign of a reload. */
+export async function reloadApp(): Promise<void> {
+  try {
+    const worker = navigator.serviceWorker?.controller;
+    if (worker) {
+      await new Promise<void>((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        function finish() {
+          clearTimeout(timer);
+          port1.close();
+          resolve();
+        }
+        const timer = setTimeout(finish, UPDATE_WAIT_MS);
+        port1.onmessage = finish;
+        try {
+          worker.postMessage('kp7-update', [port2]);
+        } catch {
+          finish();
+        }
+      });
+    }
+  } finally {
+    location.reload();
+  }
+}
+
 export function useUpdateReady(): boolean {
   const [ready, setReady] = useState(false);
   useEffect(() => {

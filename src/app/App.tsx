@@ -4,6 +4,7 @@ import { deviceTimezone, relativeTime } from '../shared/dates';
 import type { DashboardPayload } from '../shared/types';
 import { computeDashboard } from '../metrics';
 import { Icon } from './components/Icon';
+import { ReloadButton } from './components/ReloadButton';
 import { useUpdateReady } from './data/appUpdate';
 import { KEYS, store } from './data/storage';
 import { syncView, useDashboard, type SyncView } from './data/useDashboard';
@@ -154,9 +155,13 @@ export function App() {
               View run
             </a>
           )}
-          <button className="btn" onClick={() => (state.needsReload ? location.reload() : void dash.syncNow())}>
-            {state.needsReload ? 'Reload' : 'Retry'}
-          </button>
+          {state.needsReload ? (
+            <ReloadButton />
+          ) : (
+            <button className="btn" onClick={() => void dash.syncNow()}>
+              Retry
+            </button>
+          )}
         </div>
       </div>,
     );
@@ -185,9 +190,7 @@ export function App() {
           <p>Reload when it suits you, or it opens next time.</p>
         </div>
         <div className="actions">
-          <button className="btn" onClick={() => location.reload()}>
-            Reload
-          </button>
+          <ReloadButton />
         </div>
       </div>,
     );

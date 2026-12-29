@@ -12,7 +12,10 @@ const urlOf = (r: RequestInfo | URL) => (r instanceof Request ? r.url : String(r
 class FakeCache {
   map = new Map<string, Response>();
   full = false;
-  constructor(private fetchIt: (url: string) => Promise<Response>) {}
+  private fetchIt: (url: string) => Promise<Response>;
+  constructor(fetchIt: (url: string) => Promise<Response>) {
+    this.fetchIt = fetchIt;
+  }
   match = async (r: RequestInfo) => this.map.get(urlOf(r))?.clone();
   put = async (r: RequestInfo, res: Response) => {
     const body = await res.blob();
@@ -99,6 +102,20 @@ describe('service worker app shell', () => {
     expect(await visit(sw, { cache: 'no-cache' })).toBe(page(2));
   });
 
+  it('updates before a page reloads itself, since Safari does not mark that visit as a reload', async () => {
+    const sw = worker();
+    await sw('install');
+    deploy(2);
+    const sent: string[] = [];
+    await sw('message', { data: 'kp7-update', ports: [{ postMessage: (m: string) => sent.push(m) }] });
+    expect(sent).toEqual(['done']);
+    expect(await visit(sw)).toBe(page(2));
+    deploy(3);
+    online = false; // still answers, so the page is not left waiting
+    await sw('message', { data: 'kp7-update', ports: [{ postMessage: (m: string) => sent.push(m) }] });
+    expect(sent).toHaveLength(2);
+  });
+
   it('never saves a page whose files are missing, or a page that is not the app', async () => {
     const sw = worker();
     await sw('install');
@@ -171,4 +188,14 @@ describe('service worker app shell', () => {
     expect(isOutdated([`${HOME}assets/app-2.js`, `${HOME}assets/app-2.css`], sent[0]!.assets)).toBe(false);
     expect(isOutdated([], sent[0]!.assets)).toBe(false); // dev server: no built assets
   });
+});
+
+it('keeps explicit reloads independent across tabs', async () => {
+  const sw = worker();
+  await sw('install');
+  await sw('message', { source: { id: 'A' }, data: 'kp7-update', ports: [{ postMessage: () => undefined }] });
+  // A closes without reloading. Tab B asks for a newer deployment.
+  deploy(2);
+  const res = await sw('fetch', { replacesClientId: 'B', request: { method: 'GET', mode: 'navigate', cache: 'no-cache', url: HOME } });
+  expect(await res!.text()).toBe(page(2));
 });
