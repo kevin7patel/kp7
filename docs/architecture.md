@@ -18,7 +18,8 @@ Notion ──► Source adapter ──► VALIDATE ──► NORMALIZE ──►
 | Mapping config | `config/notion.config.ts` | The only place that knows database IDs and property names. Logical fields resolve by type + name patterns, or an exact pin. |
 | Normalized model | `src/shared/types.ts` | `Task`, `Project`, `Goal`, `DailyLog`, `Workout`, `NutritionEntry`, `HealthSample`, `Automation`, `DocRef`, `Fact`, plus `DashboardPayload`. |
 | Metric layer | `src/metrics/` | Pure functions `(payload, now, tz) → DashboardModel`. Runs in the browser (so "today" is always current) and in the pipeline's CALCULATE/VERIFY stages. Each `MetricValue` carries `source`, `calculation`, `period`, `unit`, `lastUpdated`, `quality`. |
-| Dashboard state | `src/app/data/useDashboard.ts` | Loads plain (local) or encrypted (hosted) payloads, refreshes on focus/interval/reconnect, "Sync now", freshness state. |
+| Dashboard state | `src/app/data/useDashboard.ts` | Loads plain (local) or encrypted (hosted) payloads, refreshes on focus/interval/reconnect, "Sync now", freshness state. Overlapping loads are numbered: once one has answered, older ones are ignored. |
+| Saved copy | `src/app/data/savedCopy.ts` | On the first load, opens the encrypted envelope kept in the `kp7-data-v2` cache while the network request runs. Only ciphertext is stored, and the network answer always replaces it. |
 | Views | `src/app/views/` | Today, Tasks, Progress, Body (Fitness/Nutrition/Health), Goals, Sources, Settings. Reusable components in `src/app/components/`. |
 
 ## Relationship to the setup bundle
@@ -53,7 +54,7 @@ required sources with last-good preservation; synthetic fixtures; nothing privat
 |---|---|
 | **SYNC data** | `sync.yml`: GitHub Actions cron every 30 min + manual dispatch + `repository_dispatch: notion-change` (hook for a future webhook relay). |
 | **RECALCULATE** | Metrics are recomputed from normalized entities in the browser on every load and every minute (for date rollover). |
-| **RENDER** | React re-renders only from the recomputed model; the payload is re-fetched on open, on focus (>2 min), every 15 min while open, and on reconnect. |
+| **RENDER** | React re-renders only from the recomputed model; a return visit shows the saved copy first, and the payload is re-fetched on open, on focus (>2 min), every 15 min while open, and on reconnect. |
 | **REDESIGN** | `deploy.yml` rebuilds the app only when code changes on `main`. Data syncs never rebuild the app. Both invoke `pages.yml` to deploy the current encrypted `gh-pages` tree explicitly. GitHub Pages source must be GitHub Actions. |
 | Change detection | HMAC (keyed with the dashboard key) of entities + facts + map; unchanged Notion content produces no commit. The same hash is written inside the envelope (`contentHmac`); the app compares `content.hmac` only with the hash of the envelope it decrypted, never with one from a separate request, so a mixed deploy cannot pin old data. Envelopes without the field are re-downloaded in full on refresh. The sync also compares the live site's `data/content.hmac` with the branch and redeploys when the site lags (e.g. after a cancelled deploy). |
 | Queues | Branch pushes share the job-level `gh-pages-branch` queue; Pages deploys use `pages-deploy` with cancel-in-progress, so a deploy stuck waiting on the `github-pages` environment is replaced by the next one and never blocks syncs. |
@@ -76,8 +77,9 @@ repository (GitHub Pages on private repos needs a paid plan, so it requires his 
   and reused when present; the Notion token is entered only in GitHub.
 
 ## Freshness states (sync pill + banner)
-`live` · `snapshot` (Claude-captured, not live; structured or titles-only) · `stale` (no successful sync in 90 min) · `error`
-(latest scheduled run failed; last good data shown) · `offline` (cached data) · `locked` (key needed) · `demo`.
+`live` · `checking` (saved copy on screen, network not answered yet; never called synced, and stale/error banners stay visible) · `snapshot` (Claude-captured, not live; structured or titles-only) · `stale` (no successful sync in 90 min) · `error`
+(latest scheduled run failed; last good data shown) · `offline` (cached data; only after a request failed) · `locked` (key needed) · `demo`.
+If the published format is newer than the open app can read, the last copy stays and the banner asks for a reload.
 A payload that a good key cannot open is `error` with its own message, never “wrong key”: browser without gzip
 support, envelope newer than the open app, or damaged data. The saved key is kept.
 

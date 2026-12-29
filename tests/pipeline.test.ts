@@ -1,14 +1,17 @@
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { computeDashboard } from '../src/metrics';
 import { runPipeline } from '../src/pipeline/run';
 import { McpSnapshotSource } from '../src/pipeline/sources/mcpSnapshot';
 import { NotionApiError, NotionApiSource } from '../src/pipeline/sources/notionApi';
 import { decryptJson, generateKey } from '../src/shared/crypto';
-import type { DashboardPayload } from '../src/shared/types';
+import type { DashboardPayload, EncryptedEnvelope } from '../src/shared/types';
 import { createNotionMock, type MockOptions } from './fixtures/notionMock';
 
 const NOW = new Date('2026-10-02T17:00:00.000Z'); // 12:00 in America/Chicago
@@ -233,5 +236,74 @@ describe('MCP snapshot adapter', () => {
     expect(m.focus[0]!.reason).toBe('Top 3 · #2 — Check Example.com first');
     expect(result.payload!.entities.tasks[0]!.priorityRank).toBe(1);
     expect(result.payload!.entities.tasks[0]!.nextAction).toBe('Check Example.com first'); // Markdown links → plain text, like the API
+  });
+});
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+describe('Node strip-types sync runner (matches .github/workflows/sync.yml)', () => {
+  it('loads and executes src/pipeline/run.ts under --experimental-strip-types and scripts/ts-loader.mjs', async () => {
+    const outDir = await mkdtemp(join(tmpdir(), 'kp7-strip-'));
+    const snapFile = join(outDir, 'snap.json');
+    const key = generateKey();
+    await writeFile(
+      snapFile,
+      JSON.stringify({
+        kind: 'notion-mcp-snapshot',
+        version: 2,
+        capturedAt: '2026-10-02T19:52:00Z',
+        capturedBy: 'test',
+        coverage: 'partial',
+        limits: ['synthetic test fixture'],
+        dataSources: [
+          {
+            databaseId: 'tasksdb',
+            dataSourceId: 'tasksds',
+            title: 'Tasks',
+            entity: 'task',
+            schema: {
+              Name: { type: 'title' },
+              Done: { type: 'checkbox' },
+              Progress: { type: 'select', options: ['Inbox', 'To Do', 'In Progress', 'Waiting'] },
+              Area: { type: 'select' },
+            },
+            rows: [
+              { id: 'r1', url: null, lastEditedAt: null, values: { Name: 'Alpha', Done: false, Progress: 'To Do', Area: 'Personal' } },
+            ],
+          },
+        ],
+        documents: [],
+        facts: [],
+      }),
+    );
+
+    const env: NodeJS.ProcessEnv = { ...process.env, DASHBOARD_KEY: key };
+    delete env.NOTION_TOKEN;
+
+    await execFileAsync(
+      process.execPath,
+      [
+        '--experimental-strip-types',
+        '--import',
+        './scripts/ts-loader.mjs',
+        'src/pipeline/run.ts',
+        '--source=snapshot',
+        `--snapshot=${snapFile}`,
+        `--out=${outDir}`,
+        '--now=2026-10-02T17:00:00.000Z',
+        '--publish',
+      ],
+      { cwd: REPO_ROOT, env },
+    );
+
+    const status = JSON.parse(await readFile(join(outDir, 'status.json'), 'utf8')) as { ok: boolean; changed: boolean | null };
+    expect(status.ok).toBe(true);
+    expect(status.changed).toBe(true);
+
+    const envelope = JSON.parse(await readFile(join(outDir, 'publish', 'dashboard.enc.json'), 'utf8')) as EncryptedEnvelope;
+    const payload = await decryptJson<DashboardPayload>(envelope, key);
+    expect(payload.entities.tasks).toHaveLength(1);
+    expect(payload.entities.tasks[0]!.title).toBe('Alpha');
   });
 });

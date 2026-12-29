@@ -96,11 +96,11 @@ export async function encryptJson(value: unknown, keyB64: string, generatedAt: s
 export type DecryptFailure = 'badkey' | 'oldapp' | 'oldbrowser' | 'baddata';
 
 export class DecryptError extends Error {
-  constructor(
-    readonly reason: DecryptFailure,
-    message: string,
-  ) {
+  readonly reason: DecryptFailure;
+
+  constructor(reason: DecryptFailure, message: string) {
     super(message);
+    this.reason = reason;
   }
 }
 

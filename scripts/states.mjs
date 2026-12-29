@@ -3,6 +3,7 @@
 //   npx tsx scripts/make-fixtures.ts && node scripts/states.mjs [baseUrl] [--jobs=12]
 // Every scenario has its own browser context and mostly waits, so they run in parallel; results print in file order.
 import { readFileSync, mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright-core';
 import { findChromium } from './find-chromium.mjs';
@@ -220,6 +221,40 @@ scenario('provenance-popover', {
   },
 });
 
+const manyTasks = Array.from({ length: 201 }, (_, i) => ({
+  ...live.entities.tasks[0],
+  id: `row-${i}`,
+  title: `Example task ${String(i).padStart(3, '0')}`,
+  url: `https://example.invalid/${i}`,
+  due: null,
+}));
+scenario('long-task-list', {
+  hash: '#/tasks',
+  plain: { ...live, entities: { ...live.entities, tasks: manyTasks } },
+  expect: {
+    'all task links are in the accessibility tree before scrolling': async (p) => {
+      const session = await p.context().newCDPSession(p);
+      const { nodes } = await session.send('Accessibility.getFullAXTree');
+      await session.detach();
+      return nodes.filter((n) => n.role?.value === 'link' && n.name?.value.startsWith('Example task ')).length === manyTasks.length;
+    },
+    'Find reaches the last offscreen title': (p) => p.evaluate(() => window.find('Example task 200')),
+    'Tab reaches the last link': async (p) => {
+      await p.getByRole('link', { name: 'Example task 199' }).focus();
+      await p.keyboard.press('Tab');
+      return p.evaluate(() => document.activeElement?.getAttribute('title') === 'Example task 200');
+    },
+    'search and clear restore every result': async (p) => {
+      const search = p.getByRole('searchbox', { name: 'Search tasks' });
+      const links = p.getByRole('link', { name: /Example task/ });
+      await search.fill('task 200');
+      if ((await links.count()) !== 1) return false;
+      await search.clear();
+      return (await links.count()) === manyTasks.length;
+    },
+  },
+});
+
 scenario('theme-persists', {
   plain: withCaptured(hoursAgo(0.1)),
   act: async (page) => {
@@ -260,28 +295,132 @@ scenario('area-filter', {
   },
 });
 
-// Real service worker + real preview server: load online, go offline, refresh → cached data, honestly labelled.
-queue.push(async () => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: 'America/Chicago' });
-  const page = await ctx.newPage();
-  const failures = [];
-  await page.goto(base + '#/today', { waitUntil: 'networkidle' });
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
+// A controlling service worker can bypass Playwright routes. Give each scenario a
+// loopback origin serving the built app and only that scenario's invented data.
+async function fixtureServer(onData) {
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, base).pathname;
+    if (path === '/data/dashboard.enc.json') return onData(res);
+    if (path.startsWith('/data/')) return res.writeHead(404).end();
+    const asset = await fetch(new URL(path, base));
+    res.writeHead(asset.status, { 'content-type': asset.headers.get('content-type') ?? 'application/octet-stream' });
+    res.end(Buffer.from(await asset.arrayBuffer()));
   });
-  await page.reload({ waitUntil: 'networkidle' }); // now controlled by the SW, which caches data
-  await page.waitForTimeout(500);
-  await ctx.setOffline(true);
-  await page.getByRole('button', { name: 'Sync now' }).click();
-  await page.waitForTimeout(1200);
-  if (!/Offline/.test(await page.locator('.sync').first().innerText())) failures.push('pill not Offline');
-  if ((await page.locator('section.card.stat').count()) === 0) failures.push('cached data not shown');
-  await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined); // app shell must load offline
-  await page.waitForTimeout(1200);
-  if (!(await page.locator('.sidebar').isVisible())) failures.push('app shell did not load offline');
-  await page.screenshot({ path: `${out}/service-worker-offline.png` });
-  await ctx.close();
-  return { name: 'service-worker-offline', ok: failures.length === 0, failures };
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => { server.close(); server.closeAllConnections(); } };
+}
+
+const sendEnvelope = (res, env) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(env));
+const savedCopy = (name, { env, reply, viewport = { width: 1280, height: 860 }, theme = 'light', act, checks }) =>
+  queue.push(async () => {
+    const ctx = await browser.newContext({ viewport, colorScheme: theme, timezoneId: 'America/Chicago' });
+    const failures = [];
+    const held = [];
+    let onData = (res) => sendEnvelope(res, env);
+    const site = await fixtureServer((res) => onData(res));
+    try {
+      await ctx.addInitScript((k) => localStorage.setItem('kp7.dataKey', k), key);
+      await ctx.route('https://api.github.com/**', (r) => r.fulfill(json({ workflow_runs: [] })));
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => failures.push(`page error: ${e}`));
+      await page.goto(site.url + '#/today', { waitUntil: 'networkidle' });
+      await page.waitForFunction(async () => !!(await caches.match(new URL('data/dashboard.enc.json', location.href).href, { cacheName: 'kp7-data-v2' })));
+      onData = (res) => (reply ? reply(res) : held.push(res));
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('main .grid').first().waitFor({ timeout: 8000 });
+      if (act) await act(page, held, ctx);
+      for (const [label, fn] of Object.entries(checks)) if (!(await Promise.resolve(fn(page)).catch(() => false))) failures.push(label);
+      await page.screenshot({ path: `${out}/${name}.png`, animations: 'disabled' });
+    } finally {
+      site.close();
+      await ctx.close();
+    }
+    return { name, ok: failures.length === 0, failures };
+  });
+const overdueShown = async (p) => (await p.locator('section[aria-label="Overdue"] .value').innerText()).trim() === '1';
+/** The plain-JSON (v1) envelope, which the app still reads; this script runs without a TypeScript loader. */
+async function fixtureAt(iso) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aes = await crypto.subtle.importKey('raw', Buffer.from(key, 'base64url'), 'AES-GCM', false, ['encrypt']);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, Buffer.from(JSON.stringify(withCaptured(iso))));
+  return { v: 1, alg: 'AES-256-GCM', iv: Buffer.from(iv).toString('base64url'), ct: Buffer.from(ct).toString('base64url'), generatedAt: iso };
+}
+const FRESH = await fixtureAt(hoursAgo(0.5));
+const OLD = await fixtureAt(hoursAgo(20));
+const NEWER = await fixtureAt(new Date().toISOString());
+
+savedCopy('service-worker-offline', {
+  env: FRESH,
+  reply: (res) => sendEnvelope(res, FRESH),
+  act: async (page, held, ctx) => {
+    await page.waitForLoadState('networkidle');
+    await ctx.setOffline(true);
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    await page.locator('.sync-label').filter({ hasText: 'Offline' }).waitFor();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.sync-label').filter({ hasText: 'Offline' }).waitFor();
+  },
+  checks: { 'app shell loaded offline': (p) => p.locator('.sidebar').isVisible(), 'cached data shown': overdueShown },
+});
+
+for (const theme of ['light', 'dark']) {
+  savedCopy(`checking-desktop-${theme}`, {
+    env: FRESH,
+    theme,
+    checks: { 'pill says Checking with the real age': async (p) => /Checking… · 3\dm ago/.test(await pill(p)), 'never Synced': async (p) => !/Synced/.test(await pill(p)), 'saved data shown': overdueShown },
+  });
+  savedCopy(`checking-mobile-${theme}`, {
+    env: FRESH,
+    theme,
+    viewport: { width: 375, height: 667 },
+    checks: {
+      'Checking and age visible': (p) => p.locator('.topbar .sub.mobile-only').filter({ hasText: /Checking… · 3\dm ago/ }).isVisible(),
+      'saved data shown': overdueShown,
+      'no horizontal overflow': (p) => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    },
+  });
+}
+savedCopy('checking-stale', {
+  env: OLD,
+  checks: { 'pill says Checking': async (p) => /Checking…/.test(await pill(p)), 'stale banner stays': (p) => text(p, 'This saved copy is 20h old') },
+});
+async function waitForRequests(held, count) {
+  for (let i = 0; i < 200 && held.length < count; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+  if (held.length < count) throw new Error(`Expected ${count} dashboard requests, saw ${held.length}`);
+}
+savedCopy('checking-then-synced', {
+  env: OLD,
+  act: async (page, held) => {
+    await waitForRequests(held, 1);
+    sendEnvelope(held[0], NEWER);
+    await page.locator('.sync-label').filter({ hasText: 'Synced' }).waitFor();
+  },
+  checks: { 'ends Synced': async (p) => /Synced · just now/.test(await pill(p)), 'stale banner gone': async (p) => (await p.locator('.banner').count()) === 0 },
+});
+savedCopy('checking-then-offline', {
+  env: FRESH,
+  reply: (res) => res.destroy(),
+  act: (p) => p.locator('.sync-label').filter({ hasText: 'Offline' }).waitFor(),
+  checks: { 'pill says Offline': async (p) => /Offline/.test(await pill(p)), 'saved data shown': overdueShown },
+});
+savedCopy('saved-newer-format', {
+  env: FRESH,
+  reply: (res) => sendEnvelope(res, { ...NEWER, v: 3 }),
+  act: (p) => p.getByRole('button', { name: 'Reload' }).waitFor(),
+  checks: { 'asks for a reload': (p) => p.getByRole('button', { name: 'Reload' }).isVisible(), 'saved data shown': overdueShown },
+});
+savedCopy('overlapping-loads', {
+  env: OLD,
+  act: async (page, held) => {
+    await waitForRequests(held, 1);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await waitForRequests(held, 2);
+    sendEnvelope(held[1], NEWER);
+    await page.locator('.sync-label').filter({ hasText: 'Synced' }).waitFor();
+    sendEnvelope(held[0], OLD); // the older request answers last
+    await page.waitForTimeout(500);
+  },
+  checks: { 'newer result stays': async (p) => /Synced · just now/.test(await pill(p)) },
 });
 
 const results = [];
