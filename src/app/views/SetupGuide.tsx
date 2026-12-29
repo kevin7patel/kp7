@@ -28,7 +28,7 @@ export function SetupGuide({ dash, onKeyCreated }: { dash: ReturnType<typeof use
       : null;
   const key = state.status === 'badkey' ? null : (storedKey ?? activeGenerated);
   const isCreatedHere = key !== null && key === activeGenerated;
-  const live = state.mode === 'encrypted' && state.payload?.source.kind === 'notion-api';
+  const live = state.mode === 'encrypted' && state.fetchedAt !== null && state.payload?.source.kind === 'notion-api';
   const locked = state.status === 'locked' || state.status === 'badkey';
 
   async function copy(value: string, label: string) {

@@ -3,7 +3,9 @@
  * - Skips the guaranteed 404 to data/dashboard.json on GitHub Pages (*.github.io)
  *   and on refreshes once encrypted mode is known.
  * - On encrypted refreshes, checks the tiny 64-byte data/content.hmac before
- *   re-downloading and decrypting the ~292 KB data/dashboard.enc.json.
+ *   re-downloading and decrypting the full data/dashboard.enc.json.
+ * - The hash remembered for a payload is only ever the one inside its own envelope:
+ *   content.hmac is a separate request and may describe a different deploy.
  */
 import type { DashboardPayload, EncryptedEnvelope } from '../../shared/types';
 
@@ -32,15 +34,19 @@ async function fetchJson<T>(
   return { ok: true, data: (await res.json()) as T, fromCache: isFromCache(res) };
 }
 
+export function parseHmac(value: unknown): string | null {
+  const hmac = typeof value === 'string' ? value.trim() : '';
+  return HMAC_RE.test(hmac) ? hmac.toLowerCase() : null;
+}
+
 export async function fetchHmac(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ hmac: string; fromCache: boolean } | null> {
   try {
     const res = await fetchImpl(`${DATA_BASE}content.hmac?t=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) return null;
-    const hmac = (await res.text()).trim();
-    if (!HMAC_RE.test(hmac)) return null;
-    return { hmac: hmac.toLowerCase(), fromCache: isFromCache(res) };
+    const hmac = parseHmac(await res.text());
+    return hmac === null ? null : { hmac, fromCache: isFromCache(res) };
   } catch {
     return null;
   }
@@ -55,7 +61,7 @@ export interface FetchStrategyState {
 export type FetchStrategyResult =
   | { kind: 'plain'; data: DashboardPayload; fromCache: boolean }
   | { kind: 'unchanged'; hmac: string; fromCache: boolean }
-  | { kind: 'encrypted'; data: EncryptedEnvelope; fromCache: boolean; hmac: string | null; needBackgroundHmac: boolean }
+  | { kind: 'encrypted'; data: EncryptedEnvelope; fromCache: boolean; hmac: string | null }
   | { kind: 'disconnected' };
 
 export async function fetchDashboardResource(
@@ -72,19 +78,11 @@ export async function fetchDashboardResource(
     }
   }
 
-  // 2) Subsequent encrypted refresh: check tiny 64 B content.hmac before re-downloading ~292 KB dashboard.enc.json.
-  let nextHmac: string | null = null;
-  let checkedHmac = false;
-  if (state.mode === 'encrypted' && state.hasPayload && state.lastHmac !== null) {
-    checkedHmac = true;
+  // 2) Encrypted payload already open (only those have a lastHmac): check tiny 64 B content.hmac before re-downloading dashboard.enc.json.
+  if (state.hasPayload && state.lastHmac !== null) {
     const h = await fetchHmac(fetchImpl);
-    if (h) {
-      if (h.hmac === state.lastHmac) {
-        return { kind: 'unchanged', hmac: h.hmac, fromCache: h.fromCache };
-      }
-      if (!h.fromCache) {
-        nextHmac = h.hmac;
-      }
+    if (h?.hmac === state.lastHmac) {
+      return { kind: 'unchanged', hmac: h.hmac, fromCache: h.fromCache };
     }
   }
 
@@ -97,8 +95,7 @@ export async function fetchDashboardResource(
     kind: 'encrypted',
     data: enc.data,
     fromCache: enc.fromCache,
-    // Never bind a newly fetched HMAC to a cached offline fallback envelope (they may not match).
-    hmac: enc.fromCache ? null : nextHmac,
-    needBackgroundHmac: !enc.fromCache && !checkedHmac && state.lastHmac === null,
+    // Null on envelopes published before contentHmac existed: the next refresh then downloads in full.
+    hmac: parseHmac(enc.data.contentHmac),
   };
 }

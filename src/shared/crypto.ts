@@ -89,24 +89,55 @@ export async function encryptJson(value: unknown, keyB64: string, generatedAt: s
   return { v: 2, alg: 'AES-256-GCM', iv: bytesToB64url(iv), ct: bytesToB64url(ct), generatedAt };
 }
 
-export class DecryptError extends Error {}
+/**
+ * Why a payload could not be opened. Only `badkey` means the key is wrong; the others happen with a good key:
+ * `oldapp` = envelope newer than this app, `oldbrowser` = no gzip support, `baddata` = damaged payload.
+ */
+export type DecryptFailure = 'badkey' | 'oldapp' | 'oldbrowser' | 'baddata';
+
+export class DecryptError extends Error {
+  readonly reason: DecryptFailure;
+
+  constructor(reason: DecryptFailure, message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
 
 export async function decryptJson<T>(env: EncryptedEnvelope, keyB64: string): Promise<T> {
   if ((env.v !== 1 && env.v !== 2) || env.alg !== 'AES-256-GCM') {
-    throw new DecryptError('Unsupported payload format');
+    throw new DecryptError('oldapp', 'Unsupported payload format');
+  }
+  if (!isPlausibleKey(keyB64)) throw new DecryptError('badkey', 'Dashboard key must be 32 bytes (base64url)');
+  const key = await importAesKey(keyB64);
+  const damaged = () => new DecryptError('baddata', 'The published data is damaged');
+
+  let iv: Uint8Array<ArrayBuffer>;
+  let ct: Uint8Array<ArrayBuffer>;
+  try {
+    iv = b64urlToBytes(env.iv);
+    ct = b64urlToBytes(env.ct);
+  } catch {
+    throw damaged();
+  }
+  if (iv.length !== 12 || ct.length < 16) throw damaged();
+
+  let plain: Uint8Array<ArrayBuffer>;
+  try {
+    plain = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv }, key, ct));
+  } catch {
+    throw new DecryptError('badkey', 'This key cannot unlock the published data');
+  }
+
+  // Past this point the key is proven good.
+  if (env.v === 2 && typeof DecompressionStream === 'undefined') {
+    throw new DecryptError('oldbrowser', 'This browser cannot decompress the published data');
   }
   try {
-    const key = await importAesKey(keyB64);
-    const decrypted = await subtle().decrypt(
-      { name: 'AES-GCM', iv: b64urlToBytes(env.iv) },
-      key,
-      b64urlToBytes(env.ct),
-    );
-    const plain = env.v === 2 ? await gunzipBytes(new Uint8Array(decrypted)) : new Uint8Array(decrypted);
+    if (env.v === 2) plain = await gunzipBytes(plain);
     return JSON.parse(new TextDecoder().decode(plain)) as T;
-  } catch (err) {
-    if (err instanceof DecryptError) throw err;
-    throw new DecryptError('This key cannot unlock the published data');
+  } catch {
+    throw damaged();
   }
 }
 

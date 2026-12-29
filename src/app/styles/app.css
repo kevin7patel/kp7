@@ -555,6 +555,7 @@ button {
 .sync .state.error { background: var(--critical); }
 .sync .state.offline,
 .sync .state.locked { background: var(--text-3); }
+.sync .state.checking { border: 2px solid var(--accent); }
 .sync .state.demo { background: var(--demo); }
 .sync .state.syncing {
   background: var(--accent);
@@ -1204,6 +1205,11 @@ ol.steps strong {
   .topbar {
     padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;
     gap: 10px;
+  }
+  .topbar .sub.mobile-only {
+    display: block !important;
+    font-size: 12px;
+    text-wrap: balance;
   }
   .topbar h1 {
     font-size: 17px;

@@ -6,9 +6,21 @@ import { readDate, readNumber, readText, resolveField, resolveFields } from '../
 import { statusGroupFor } from '../src/pipeline/normalize';
 import { computeDashboard } from '../src/metrics';
 import { demoPayload } from '../src/metrics/demo';
+import { dueLabel } from '../src/app/format';
 import { notionConfig } from '../config/notion.config';
 
 describe('dates', () => {
+  it('keeps task dates unshifted and timed labels local when switching zones', () => {
+    const today = '2026-10-02';
+    const due = '2026-10-02T03:30:00Z';
+    const task = demoPayload(new Date(due), 'America/Chicago').entities.tasks[0]!;
+    const time = (timeZone: string) => new Date(due).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone });
+    expect(dueLabel({ ...task, due }, today, 'America/Chicago')).toBe(`Yesterday ${time('America/Chicago')}`);
+    expect(dueLabel({ ...task, due }, today, 'Asia/Tokyo')).toBe(`Today ${time('Asia/Tokyo')}`);
+    expect(dueLabel({ ...task, due: '2026-10-08' }, today, 'America/Chicago')).toBe(
+      new Date('2026-10-08T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+    );
+  });
   it('computes timezone-aware day keys without shifting date-only values', () => {
     expect(dayKey('2026-10-02T03:30:00Z', 'America/Chicago')).toBe('2026-10-01');
     expect(dayKey('2026-10-02', 'Asia/Tokyo')).toBe('2026-10-02');

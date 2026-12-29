@@ -55,4 +55,25 @@ describe('life-system source integrity', () => {
     expect(model.metrics['fitness.minutes7d']!.value).toBeNull();
     expect(model.prs).toHaveLength(0);
   });
+
+  it('keeps fitness.minutes7d missing when recent workouts lack duration even if older ones have it, and reports 0 only on an empty week', () => {
+    const olderWithDur = { id: 'old', date: '2026-09-18', title: 'Older session', type: null, durationMin: 30, completed: true, exercises: [], url: null, prov: { source: 'demo' as const } };
+    const recentNoDur = { id: 'new', date: '2026-10-02', title: 'Recent session', type: null, durationMin: null, completed: true, exercises: [], url: null, prov: { source: 'demo' as const } };
+
+    // Recent workout with unknown duration + older workout with duration → missing (never 0 min).
+    const p1 = demoPayload(NOW, 'America/Chicago');
+    p1.entities.workouts = [olderWithDur, recentNoDur];
+    const m1 = computeDashboard(p1, NOW, 'America/Chicago').metrics['fitness.minutes7d']!;
+    expect(m1.quality).toBe('missing');
+    expect(m1.value).toBeNull();
+    expect(m1.note).toMatch(/last 7 days/i);
+
+    // Empty week + older workout with duration → honest 0 min.
+    const p2 = demoPayload(NOW, 'America/Chicago');
+    p2.entities.workouts = [olderWithDur];
+    const m2 = computeDashboard(p2, NOW, 'America/Chicago').metrics['fitness.minutes7d']!;
+    expect(m2.quality).not.toBe('missing');
+    expect(m2.value).toBe(0);
+    expect(m2.note).toMatch(/No completed workouts/i);
+  });
 });

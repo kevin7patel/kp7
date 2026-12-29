@@ -19,6 +19,8 @@
     "icons": "node scripts/gen-icons.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "states": "tsx scripts/make-fixtures.ts && node scripts/states.mjs",
+    "qa": "node scripts/qa.mjs --with-states",
+    "check:privacy": "node scripts/check-privacy.mjs",
     "verify": "node scripts/verify.mjs"
   },
   "dependencies": {

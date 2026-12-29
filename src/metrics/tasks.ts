@@ -109,12 +109,14 @@ export function upcoming(ctx: MetricContext, days = 7): Task[] {
     .sort((a, b) => (a.due ?? '').localeCompare(b.due ?? ''));
 }
 
-function completedOn(ctx: MetricContext): Map<string, Task[]> {
+export function completedOn(ctx: MetricContext): Map<string, Task[]> {
   const map = new Map<string, Task[]>();
   for (const t of ctx.e.tasks) {
     if (t.statusGroup !== 'done' || !t.completedAt) continue;
     const k = dayKey(t.completedAt, ctx.tz);
-    map.set(k, [...(map.get(k) ?? []), t]);
+    const list = map.get(k);
+    if (list) list.push(t);
+    else map.set(k, [t]);
   }
   return map;
 }
@@ -291,9 +293,10 @@ export function taskMetrics(ctx: MetricContext): Record<string, MetricValue> {
       })
     : missing(ctx, { id: 'tasks.done7d', label: 'Completed · 7 days', unit: 'tasks', period: 'last 7 days', source: sourceLabel(ctx, db), calculation: 'Tasks completed in the last 7 days.', note: statusOk ? noCompletion : noStatus });
 
+  const from7 = addDays(ctx.today, -6);
   const dueLast7 = open.filter((t) => {
     const d = dueDay(t, ctx.tz);
-    return d !== null && d >= addDays(ctx.today, -6) && d <= ctx.today;
+    return d !== null && d >= from7 && d <= ctx.today;
   }).length;
   out['tasks.completionRate7d'] =
     completionOk && dueOk && done7 + dueLast7 > 0

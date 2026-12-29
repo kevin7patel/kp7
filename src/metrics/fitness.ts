@@ -16,7 +16,11 @@ export interface PersonalRecord {
 
 function sessionsByDay(ws: Workout[]): Map<string, Workout[]> {
   const m = new Map<string, Workout[]>();
-  for (const w of ws.filter(counts)) m.set(w.date, [...(m.get(w.date) ?? []), w]);
+  for (const w of ws.filter(counts)) {
+    const list = m.get(w.date);
+    if (list) list.push(w);
+    else m.set(w.date, [w]);
+  }
   return m;
 }
 
@@ -134,10 +138,36 @@ export function fitnessMetrics(ctx: MetricContext): Record<string, MetricValue> 
   for (let wk = startWk; ws.some((w) => w.date >= wk && w.date < addDays(wk, 7)); wk = addDays(wk, -7)) weekStreak++;
   out['fitness.weekStreak'] = metric(ctx, { id: 'fitness.weekStreak', label: 'Training streak', value: weekStreak, unit: 'weeks', period: 'current', source: src, calculation: 'Consecutive calendar weeks (Mon–Sun) with at least one workout.' });
 
-  const minutes = last7.reduce((a, w) => a + (w.durationMin ?? 0), 0);
-  out['fitness.minutes7d'] = ws.some((w) => w.durationMin != null)
-    ? metric(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', value: minutes, unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of workout durations in the last 7 days.' })
-    : missing(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of durations.', note: 'No duration property on workout rows.' });
+  const hasAnyDuration = ws.some((w) => w.durationMin != null);
+  const last7WithDuration = last7.filter((w) => w.durationMin != null);
+  const minutes = last7WithDuration.reduce((a, w) => a + w.durationMin!, 0);
+  if (last7.length === 0) {
+    out['fitness.minutes7d'] = hasAnyDuration
+      ? metric(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', value: 0, unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of workout durations in the last 7 days.', note: 'No completed workouts in the last 7 days.' })
+      : missing(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of durations.', note: 'No duration property on workout rows.' });
+  } else if (last7WithDuration.length > 0) {
+    const missingCount = last7.length - last7WithDuration.length;
+    out['fitness.minutes7d'] = metric(ctx, {
+      id: 'fitness.minutes7d',
+      label: 'Training time · 7 days',
+      value: minutes,
+      unit: 'min',
+      period: 'last 7 days',
+      source: src,
+      calculation: 'Sum of workout durations in the last 7 days.',
+      ...(missingCount > 0 ? { note: `${missingCount} recent workout${missingCount === 1 ? '' : 's'} missing duration.` } : {}),
+    });
+  } else {
+    out['fitness.minutes7d'] = missing(ctx, {
+      id: 'fitness.minutes7d',
+      label: 'Training time · 7 days',
+      unit: 'min',
+      period: 'last 7 days',
+      source: src,
+      calculation: 'Sum of durations.',
+      note: hasAnyDuration ? 'Duration not recorded for workouts in the last 7 days.' : 'No duration property on workout rows.',
+    });
+  }
 
   const lastDate = [...byDay.keys()].filter((d) => d <= ctx.today).sort().pop() ?? null;
   out['fitness.lastWorkout'] = lastDate

@@ -21,16 +21,29 @@ export function shortDay(value: string): string {
   return new Date(`${value.slice(0, 10)}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+// Reuse the formatters across rows, keeping timed labels in the dashboard's time zone.
+const dueDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const dueTimes = new Map<string, Intl.DateTimeFormat>();
+
 export function dueLabel(t: Task, today: string, tz: string): string | null {
   if (!t.due) return null;
   const day = dayKey(t.due, tz);
-  const time = !isDateOnly(t.due) ? new Date(t.due).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: tz }) : '';
   let base: string;
   if (day === today) base = 'Today';
   else if (day === addDays(today, -1)) base = 'Yesterday';
   else if (day === addDays(today, 1)) base = 'Tomorrow';
-  else base = shortDay(day);
-  return time ? `${base} ${time}` : base;
+  else {
+    const date = new Date(`${day}T12:00:00Z`);
+    // Intl.format throws for invalid dates, unlike Date.toLocaleDateString.
+    base = Number.isNaN(date.getTime()) ? date.toString() : dueDate.format(date);
+  }
+  if (isDateOnly(t.due)) return base;
+  let time = dueTimes.get(tz);
+  if (!time) {
+    time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: tz });
+    dueTimes.set(tz, time);
+  }
+  return `${base} ${time.format(new Date(t.due))}`;
 }
 
 export const STATUS_META: Record<StatusGroup, { label: string; color: string }> = {

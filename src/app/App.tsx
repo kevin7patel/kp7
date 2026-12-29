@@ -4,6 +4,8 @@ import { deviceTimezone, relativeTime } from '../shared/dates';
 import type { DashboardPayload } from '../shared/types';
 import { computeDashboard } from '../metrics';
 import { Icon } from './components/Icon';
+import { ReloadButton } from './components/ReloadButton';
+import { useUpdateReady } from './data/appUpdate';
 import { KEYS, store } from './data/storage';
 import { syncView, useDashboard, type SyncView } from './data/useDashboard';
 import { fmtDateTime } from './format';
@@ -61,11 +63,11 @@ function SyncPill({ view, onSync, busy }: { view: SyncView; onSync: () => void; 
   const now = new Date();
   return (
     <div className="sync" title={`${view.detail}${view.lastSynced ? ` Last synced ${fmtDateTime(view.lastSynced)}.` : ''}`}>
-      <span className={`state ${view.kind}`} aria-hidden />
+      <span className={`state ${view.checking ? 'checking' : view.kind}`} aria-hidden />
       <span className="sync-label">
         {view.lastSynced ? (
           <>
-            {view.label} · <span className="num">{relativeTime(view.lastSynced, now)}</span>
+            {view.checking ? 'Checking…' : view.label} · <span className="num">{relativeTime(view.lastSynced, now)}</span>
           </>
         ) : (
           view.label
@@ -83,6 +85,7 @@ export function App() {
   const loc = useLocation();
   const theme = useTheme();
   const dash = useDashboard();
+  const updateReady = useUpdateReady();
   const now = useMinuteClock();
   const tz = deviceTimezone();
   const [area, setAreaState] = useState<AreaFilter>(readAreaFilter);
@@ -157,9 +160,13 @@ export function App() {
               View run
             </a>
           )}
-          <button className="btn" onClick={() => void dash.syncNow()}>
-            Retry
-          </button>
+          {state.needsReload ? (
+            <ReloadButton />
+          ) : (
+            <button className="btn" onClick={() => void dash.syncNow()}>
+              Retry
+            </button>
+          )}
         </div>
       </div>,
     );
@@ -175,6 +182,20 @@ export function App() {
           <button className="btn ghost" onClick={dash.dismissMessage}>
             Dismiss
           </button>
+        </div>
+      </div>,
+    );
+
+  if (updateReady && view.kind !== 'error')
+    banners.push(
+      <div className="banner info" key="update" role="status">
+        <Icon name="info" className="b-icon" />
+        <div>
+          <strong>New version of the app is ready</strong>
+          <p>Reload when it suits you, or it opens next time.</p>
+        </div>
+        <div className="actions">
+          <ReloadButton />
         </div>
       </div>,
     );
@@ -228,6 +249,7 @@ export function App() {
           <div>
             <h1>{loc.route === 'body' ? loc.tab[0]!.toUpperCase() + loc.tab.slice(1) : TITLES[loc.route]}</h1>
             <div className="sub desktop-only">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div>
+            {view.checking && view.lastSynced && <div className="sub mobile-only">Checking… · {relativeTime(view.lastSynced, now)}</div>}
           </div>
           <div className="spacer" />
           <SyncPill view={view} onSync={() => void dash.syncNow()} busy={state.syncing} />

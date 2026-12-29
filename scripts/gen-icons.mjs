@@ -1,13 +1,11 @@
 // Renders public/icons/icon.svg to the PNG sizes the PWA manifest and iOS need.
 // Uses the preinstalled Chromium via playwright-core (no downloads).
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { findChromium } from './find-chromium.mjs';
 
 const svg = readFileSync(new URL('../public/icons/icon.svg', import.meta.url), 'utf8');
-const executablePath =
-  process.env.CHROMIUM_PATH ||
-  ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'].find((p) => existsSync(p));
-const browser = await chromium.launch(executablePath ? { executablePath } : {});
+const browser = await chromium.launch({ executablePath: findChromium() });
 const page = await browser.newPage();
 
 const targets = [

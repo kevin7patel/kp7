@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { areaLabel } from '../../shared/areas';
 import { dayKey } from '../../shared/dates';
 import type { StatusGroup, Task } from '../../shared/types';
@@ -11,6 +11,14 @@ import { DOMAIN_COLOR, shortDay } from '../format';
 import { AreaSeg } from './Today';
 
 type StatusFilter = 'open' | 'waiting' | 'blocked' | 'done' | 'all';
+
+const ListRow = memo(TaskRow);
+
+function appendTask(groups: Map<string, Task[]>, key: string, task: Task) {
+  const group = groups.get(key);
+  if (group) group.push(task);
+  else groups.set(key, [task]);
+}
 
 /** Parent rows followed by their sub-tasks (recursively), so hierarchy reads naturally. */
 function withChildren(tasks: Task[]): Task[] {
@@ -25,7 +33,7 @@ function withChildren(tasks: Task[]): Task[] {
     const parent =
       (t.parentId && t.parentId !== t.id ? byId.get(t.parentId) : undefined) ??
       (!t.parentId && t.parentTitle && t.parentTitle !== t.title ? byTitle.get(t.parentTitle) : undefined);
-    if (parent) children.set(parent.id, [...(children.get(parent.id) ?? []), t]);
+    if (parent) appendTask(children, parent.id, t);
     else tops.push(t);
   }
   const out: Task[] = [];
@@ -60,7 +68,7 @@ export function Tasks({ model, area, setArea }: { model: DashboardModel; area: A
   const groups = useMemo(() => {
     const list = ctx.e.tasks.filter((t) => matches(t, effective) && (!q || `${t.title} ${t.parentTitle ?? ''}`.toLowerCase().includes(q.toLowerCase())));
     const byArea = new Map<string, Task[]>();
-    for (const t of list) byArea.set(t.area, [...(byArea.get(t.area) ?? []), t]);
+    for (const t of list) appendTask(byArea, t.area, t);
     return [...byArea.entries()]
       .map(([a, ts]) => ({ area: a, tasks: withChildren(ts.sort((x, y) => (x.due ?? '9').localeCompare(y.due ?? '9') || x.title.localeCompare(y.title))) }))
       .sort((a, b) => b.tasks.length - a.tasks.length);
@@ -135,7 +143,7 @@ export function Tasks({ model, area, setArea }: { model: DashboardModel; area: A
               </div>
               <div className="list">
                 {g.tasks.map((t) => (
-                  <TaskRow key={t.id} t={t} today={ctx.today} tz={ctx.tz} showArea={false} reason={t.nextAction ? `Next: ${t.nextAction}` : undefined} />
+                  <ListRow key={t.id} t={t} today={ctx.today} tz={ctx.tz} showArea={false} reason={t.nextAction ? `Next: ${t.nextAction}` : undefined} />
                 ))}
               </div>
             </div>

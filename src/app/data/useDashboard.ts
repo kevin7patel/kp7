@@ -5,66 +5,88 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardConfig } from '../../../config/dashboard.config';
-import { DecryptError, decryptJson, isPlausibleKey } from '../../shared/crypto';
+import { DecryptError, decryptJson, isPlausibleKey, type DecryptFailure } from '../../shared/crypto';
 import { deviceTimezone, minutesSince } from '../../shared/dates';
 import type { DashboardPayload } from '../../shared/types';
 import { demoPayload } from '../../metrics/demo';
-import { fetchDashboardResource, fetchHmac } from './dashboardFetch';
+import { fetchDashboardResource } from './dashboardFetch';
 import { dispatchSync, latestRun, waitForRun, type RunInfo } from './github';
+import { createLoadOrder, fetchWithSaved, keepFirstEnvelope, needsNewerApp, readSavedEnvelope } from './savedCopy';
 import { KEYS, store } from './storage';
+import { UNREADABLE } from './unreadable';
 
-export type LoadStatus = 'loading' | 'ready' | 'locked' | 'badkey' | 'disconnected';
+export type LoadStatus = 'loading' | 'ready' | 'locked' | 'disconnected' | DecryptFailure;
 
 export interface DashState {
   status: LoadStatus;
   payload: DashboardPayload | null;
   mode: 'plain' | 'encrypted' | 'demo' | null;
+  /** When the network last confirmed the data. A saved copy never sets it. */
+  fetchedAt: number | null;
   offline: boolean;
+  /** Newer data is published in a format this open app cannot read. */
+  needsReload: boolean;
   lastRun: RunInfo | null;
   syncing: boolean;
   message: { kind: 'info' | 'error'; text: string } | null;
 }
 
 export function useDashboard() {
-  const [state, setState] = useState<DashState>({ status: 'loading', payload: null, mode: null, offline: false, lastRun: null, syncing: false, message: null });
+  const [state, setState] = useState<DashState>({ status: 'loading', payload: null, mode: null, fetchedAt: null, offline: false, needsReload: false, lastRun: null, syncing: false, message: null });
   const [demo, setDemoState] = useState(() => store.get(KEYS.demo) === '1' || new URLSearchParams(location.search).has('demo'));
   const fetchedAtRef = useRef<number | null>(null);
   const modeRef = useRef<'plain' | 'encrypted' | null>(null);
   const hasPayloadRef = useRef(false);
   const lastHmacRef = useRef<string | null>(null);
-  const loadGenRef = useRef(0);
+  const [order] = useState(createLoadOrder);
 
   const load = useCallback(
     async (opts: { silent?: boolean } = {}) => {
-      const gen = ++loadGenRef.current;
+      const id = order.start();
       if (demo) {
         modeRef.current = null;
         hasPayloadRef.current = false;
         lastHmacRef.current = null;
-        setState((s) => ({ ...s, status: 'ready', payload: demoPayload(new Date(), deviceTimezone()), mode: 'demo', offline: false }));
-        fetchedAtRef.current = Date.now();
+        const now = Date.now();
+        setState((s) => ({ ...s, status: 'ready', payload: demoPayload(new Date(), deviceTimezone()), mode: 'demo', fetchedAt: now, offline: false, needsReload: false }));
+        fetchedAtRef.current = now;
         return;
       }
       if (!opts.silent) setState((s) => ({ ...s, status: s.payload ? s.status : 'loading' }));
       try {
-        const res = await fetchDashboardResource({
-          mode: modeRef.current,
-          hasPayload: hasPayloadRef.current,
-          lastHmac: lastHmacRef.current,
-        });
+        const refs = { mode: modeRef.current, hasPayload: hasPayloadRef.current, lastHmac: lastHmacRef.current };
+        const savedKey = id === 1 ? store.get(KEYS.dataKey) : null; // first load only
+        const saved = savedKey ? await readSavedEnvelope() : null;
+        const { res, opened } =
+          saved && savedKey
+            ? await fetchWithSaved(refs, saved, {
+                open: (env) => decryptJson<DashboardPayload>(env, savedKey),
+                show: (payload, hmac) => {
+                  if (!order.isCurrent(id)) return;
+                  hasPayloadRef.current = true;
+                  lastHmacRef.current = hmac;
+                  setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', offline: false }));
+                },
+              })
+            : { res: await fetchDashboardResource(refs), opened: null };
+        if (!order.answer(id)) return; // a later load already answered, or the key or demo mode changed
+
+        // The service worker's offline fallback is not a confirmation.
+        const confirmedAt = 'fromCache' in res && res.fromCache ? fetchedAtRef.current : Date.now();
 
         if (res.kind === 'plain') {
           modeRef.current = 'plain';
           hasPayloadRef.current = true;
           lastHmacRef.current = null;
-          fetchedAtRef.current = Date.now();
-          setState((s) => ({ ...s, status: 'ready', payload: res.data, mode: 'plain', offline: res.fromCache }));
+          fetchedAtRef.current = confirmedAt;
+          setState((s) => ({ ...s, status: 'ready', payload: res.data, mode: 'plain', fetchedAt: confirmedAt, offline: res.fromCache, needsReload: false }));
           return;
         }
 
         if (res.kind === 'unchanged') {
-          fetchedAtRef.current = Date.now();
-          setState((s) => ({ ...s, offline: res.fromCache }));
+          modeRef.current = 'encrypted';
+          fetchedAtRef.current = confirmedAt;
+          setState((s) => ({ ...s, fetchedAt: confirmedAt, offline: res.fromCache, needsReload: false }));
           latestRun(store.get(KEYS.ghToken))
             .then((lastRun) => setState((s) => ({ ...s, lastRun })))
             .catch(() => undefined);
@@ -87,38 +109,34 @@ export function useDashboard() {
           setState((s) => ({ ...s, status: 'locked', payload: null, mode: 'encrypted', offline: false }));
           return;
         }
-        const payload = await decryptJson<DashboardPayload>(res.data, key);
-        hasPayloadRef.current = true;
-        if (res.fromCache) {
-          lastHmacRef.current = null;
-        } else if (res.hmac !== null) {
-          lastHmacRef.current = res.hmac;
-        } else if (res.needBackgroundHmac) {
-          void fetchHmac().then((h) => {
-            if (h && !h.fromCache && loadGenRef.current === gen && modeRef.current === 'encrypted') {
-              lastHmacRef.current = h.hmac;
-            }
-          });
-        } else {
-          lastHmacRef.current = null;
+        if (needsNewerApp(res.data) && hasPayloadRef.current) {
+          setState((s) => ({ ...s, needsReload: true, offline: res.fromCache }));
+          return;
         }
-        fetchedAtRef.current = Date.now();
-        setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', offline: res.fromCache }));
+        const payload = opened ?? (await decryptJson<DashboardPayload>(res.data, key));
+        if (!order.isCurrent(id)) return;
+        hasPayloadRef.current = true;
+        lastHmacRef.current = res.hmac;
+        fetchedAtRef.current = confirmedAt;
+        setState((s) => ({ ...s, status: 'ready', payload, mode: 'encrypted', fetchedAt: confirmedAt, offline: res.fromCache, needsReload: false }));
+        void keepFirstEnvelope(res.data);
         latestRun(store.get(KEYS.ghToken))
           .then((lastRun) => setState((s) => ({ ...s, lastRun })))
           .catch(() => undefined);
       } catch (err) {
         if (err instanceof DecryptError) {
+          if (!order.isCurrent(id)) return;
           hasPayloadRef.current = false;
           lastHmacRef.current = null;
-          setState((s) => ({ ...s, status: 'badkey', payload: null }));
+          setState((s) => ({ ...s, status: err.reason, payload: null }));
           return;
         }
+        if (!order.failureCounts(id)) return;
         // Network failure: keep whatever we have and say so.
         setState((s) => ({ ...s, status: s.payload ? 'ready' : 'disconnected', offline: true }));
       }
     },
-    [demo],
+    [demo, order],
   );
 
   useEffect(() => {
@@ -185,42 +203,62 @@ export function useDashboard() {
   const setKey = useCallback(
     (key: string | null) => {
       if (key && !isPlausibleKey(key)) throw new Error('That does not look like a dashboard key (32-byte base64url).');
-      loadGenRef.current++;
+      order.discardInFlight();
       lastHmacRef.current = null;
       store.set(KEYS.dataKey, key);
+      if (modeRef.current !== 'plain' && !demo) {
+        // Never leave the previous key's data visible if the next request stalls or fails.
+        hasPayloadRef.current = false;
+        fetchedAtRef.current = null;
+        setState((s) => ({ ...s, status: key ? 'loading' : 'locked', payload: null, fetchedAt: null, needsReload: false }));
+      }
       void load();
     },
-    [load],
+    [demo, load, order],
   );
 
   const setDemo = useCallback((on: boolean) => {
-    loadGenRef.current++;
+    order.discardInFlight();
     lastHmacRef.current = null;
     modeRef.current = null;
     hasPayloadRef.current = false;
     store.set(KEYS.demo, on ? '1' : null);
     setDemoState(on);
-  }, []);
+  }, [order]);
 
   const dismissMessage = useCallback(() => setState((s) => ({ ...s, message: null })), []);
 
   return { state, demo, setDemo, load, syncNow, setKey, dismissMessage };
 }
 
-export type SyncKind = 'live' | 'snapshot' | 'stale' | 'error' | 'offline' | 'locked' | 'demo' | 'syncing' | 'loading';
+export type SyncKind = 'live' | 'snapshot' | 'stale' | 'error' | 'offline' | 'locked' | 'demo' | 'syncing' | 'loading' | 'checking';
 
 export interface SyncView {
   kind: SyncKind;
   label: string;
   lastSynced: string | null;
   detail: string;
+  /** A saved copy is on screen and the network has not answered yet. */
+  checking?: boolean;
 }
 
 /** Honest freshness: "last synced" is when Notion was actually read, never when the page loaded. */
 export function syncView(s: DashState, now: Date): SyncView {
+  const view = settledView(s, now);
+  // Only the network sets fetchedAt, so until it answers a saved copy is never called synced.
+  const checking = s.payload !== null && s.status === 'ready' && s.fetchedAt === null && !s.offline && !s.needsReload && !s.syncing;
+  if (!checking) return view;
+  if (view.kind === 'live') return { ...view, kind: 'checking', label: 'Checking…', detail: 'Showing the saved copy while checking for newer data.', checking };
+  // A saved copy says nothing about recent syncs, only how old it is.
+  if (view.kind === 'stale' && view.lastSynced) return { ...view, detail: `This saved copy is ${Math.round(minutesSince(view.lastSynced, now) / 60)}h old. Checking for newer data.`, checking };
+  return { ...view, detail: `${view.detail} Checking for newer data.`, checking };
+}
+
+function settledView(s: DashState, now: Date): SyncView {
   if (s.syncing) return { kind: 'syncing', label: 'Syncing…', lastSynced: null, detail: 'Sync in progress' };
   if (s.status === 'loading') return { kind: 'loading', label: 'Loading…', lastSynced: null, detail: '' };
   if (s.status === 'locked' || s.status === 'badkey') return { kind: 'locked', label: 'Locked', lastSynced: null, detail: 'Enter your dashboard key to unlock data.' };
+  if (s.status === 'oldbrowser' || s.status === 'oldapp' || s.status === 'baddata') return { kind: 'error', label: UNREADABLE[s.status].label, lastSynced: null, detail: UNREADABLE[s.status].detail };
   if (!s.payload) return { kind: 'error', label: 'Not connected', lastSynced: null, detail: 'No published data was found.' };
   if (s.mode === 'demo') return { kind: 'demo', label: 'Demo data', lastSynced: null, detail: 'Synthetic data for previewing visuals.' };
 
@@ -231,6 +269,7 @@ export function syncView(s: DashState, now: Date): SyncView {
   const age = minutesSince(last, now);
   const failed = p.source.kind === 'notion-api' && run?.status === 'completed' && run.conclusion === 'failure' && Date.parse(run.updatedAt) > Date.parse(p.source.capturedAt);
 
+  if (s.needsReload) return { kind: 'error', label: 'Reload needed', lastSynced: last, detail: 'Newer data is published in a format this open version cannot read. Reload to update. Showing the last copy it could read.' };
   if (failed) return { kind: 'error', label: 'Sync failing', lastSynced: last, detail: 'The latest scheduled Notion sync failed; showing the last good data.' };
   if (s.offline) return { kind: 'offline', label: 'Offline', lastSynced: last, detail: 'Could not reach the server; showing cached data.' };
   if (p.source.kind === 'notion-mcp-snapshot') return { kind: age > dashboardConfig.freshness.staleAfterMinutes ? 'stale' : 'snapshot', label: 'Snapshot', lastSynced: last, detail: p.source.coverage === 'metadata-only' ? 'Titles-only snapshot captured through the Notion connector. Live sync starts once the Notion token is configured.' : 'Point-in-time Notion values captured through the Notion connector, not a live sync. Live sync starts once the Notion token is configured.' };
