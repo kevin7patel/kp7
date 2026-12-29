@@ -1,8 +1,10 @@
 import { addDays, daysBetween, dayKey } from '../../shared/dates';
 import type { DashboardModel } from '../../metrics';
+import type { AreaFilter } from '../App';
 import { Meter, Ring } from '../components/charts';
 import { Card, EmptyState, ProjectRow, StatTile } from '../components/ui';
 import { DOMAIN_COLOR, fmtDay, fmtNum } from '../format';
+import { AreaSeg } from './Today';
 
 function Timeline({ model }: { model: DashboardModel }) {
   const { today, tz } = model.ctx;
@@ -87,7 +89,7 @@ function Projects({ model }: { model: DashboardModel }) {
   );
 }
 
-export function Goals({ model }: { model: DashboardModel }) {
+export function Goals({ model, area, setArea }: { model: DashboardModel; area: AreaFilter; setArea: (a: AreaFilter) => void }) {
   const m = model.metrics;
   const templates = model.ctx.e.goals.filter((g) => g.isTemplate);
   return (
@@ -96,6 +98,9 @@ export function Goals({ model }: { model: DashboardModel }) {
         <div>
           <h2>Goals</h2>
           <p>Projects and measurable goals, with target-date countdowns.</p>
+        </div>
+        <div className="hero-controls">
+          <AreaSeg area={area} setArea={setArea} />
         </div>
       </div>
       <div className="grid">

@@ -14,7 +14,7 @@ const title = (value: string) => ({ type: 'title', title: [{ plain_text: value }
 const task = (id: string, done: boolean, projectIds: string[]) =>
   row(id, { Name: title(id), Done: { type: 'checkbox', checkbox: done }, Project: { type: 'relation', relation: projectIds.map((pid) => ({ id: pid })) } });
 const source = (entity: RawDataSource['entity'], types: Record<string, string>, rows: RawRow[]): RawDataSource => ({
-  databaseId: `invented-${entity}`, dataSourceId: null, title: entity, entity, origin: 'configured', rows,
+  databaseId: `invented-${entity}`, dataSourceId: null, title: entity, entity, rows,
   schema: Object.fromEntries(Object.entries(types).map(([name, type]) => [name, { name, type }])),
 });
 
@@ -25,7 +25,7 @@ function link(projectIds: string[], tasks: RawRow[]) {
       source('task', { Name: 'title', Done: 'checkbox', Project: 'relation' }, tasks),
       source('project', { Name: 'title' }, projectIds.map((id) => row(id, { Name: title('Invented project') }))),
     ],
-    documents: [], facts: [], unmapped: [], errors: [],
+    documents: [], facts: [], errors: [],
   };
   return normalize(bundle, 'America/Chicago').entities.projects.map((p) => p.linkedTasks);
 }

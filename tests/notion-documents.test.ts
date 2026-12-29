@@ -27,8 +27,6 @@ describe('NotionApiSource static hub documents', () => {
         id: d.id,
         title: d.title,
         url: `https://www.notion.so/${d.id.replace(/-/g, '')}`,
-        path: null,
-        lastEditedAt: null,
         kind: d.kind,
       })),
     );

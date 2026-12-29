@@ -1,7 +1,7 @@
 import { dashboardConfig } from '../../config/dashboard.config';
 import { addDays, dayRange, startOfWeek } from '../shared/dates';
 import type { DailyLog, MetricValue } from '../shared/types';
-import { metric, missing, sourceLabel, type MetricContext } from './context';
+import { dayStreak, mean, metric, missing, sourceLabel, type MetricContext } from './context';
 
 export interface HeatCell {
   date: string;
@@ -48,18 +48,16 @@ export function habitHeatmap(ctx: MetricContext): HeatCell[] {
   );
 }
 
-export function habitList(ctx: MetricContext): { name: string; today: boolean | null; streak: number; rate: number | null }[] {
+export function habitList(ctx: MetricContext): { name: string; streak: number; rate: number | null }[] {
   const map = logsByDate(ctx.e.dailyLogs);
   const names = new Set<string>();
   for (const l of ctx.e.dailyLogs) for (const n of Object.keys(l.checks)) names.add(n);
   const window = dayRange(addDays(ctx.today, -27), ctx.today);
   return [...names].map((name) => {
-    let streak = 0;
-    const startDay = map.get(ctx.today)?.checks[name] ? ctx.today : addDays(ctx.today, -1);
-    for (let k = startDay; map.get(k)?.checks[name]; k = addDays(k, -1)) streak++;
+    const streak = dayStreak(ctx.today, (k) => Boolean(map.get(k)?.checks[name]));
     const tracked = window.filter((d) => map.has(d));
     const done = tracked.filter((d) => map.get(d)?.checks[name]).length;
-    return { name, today: map.get(ctx.today)?.checks[name] ?? null, streak, rate: tracked.length ? done / tracked.length : null };
+    return { name, streak, rate: tracked.length ? done / tracked.length : null };
   });
 }
 
@@ -74,13 +72,19 @@ export function habitMetrics(ctx: MetricContext): Record<string, MetricValue> {
     const id = `checkins.${c.id}`;
     const col = checkColumn(logs, c.match);
     if (!col) {
-      out[id] = missing(ctx, { id, label: c.label, unit: null, period: 'today', source: sourceLabel(ctx, db, [], 'dailyLog'), calculation: `Checkbox matching ${c.match} in the Daily Log.`, note: none });
+      out[id] = missing(ctx, {
+        id,
+        label: c.label,
+        unit: null,
+        period: 'today',
+        source: sourceLabel(ctx, db, [], 'dailyLog'),
+        calculation: `Checkbox matching ${c.match} in the Daily Log.`,
+        note: logs.length ? `No checkbox column matching ${c.label} found in ${db}.` : none,
+      });
       continue;
     }
     const firstDay = [...map.keys()].sort()[0] ?? ctx.today;
-    let streak = 0;
-    let k = map.get(ctx.today)?.checks[col] ? ctx.today : addDays(ctx.today, -1);
-    for (; map.get(k)?.checks[col]; k = addDays(k, -1)) streak++;
+    const streak = dayStreak(ctx.today, (k) => Boolean(map.get(k)?.checks[col]));
     // Consistency counts days without a row as missed (honest), over min(28 days, days since first record).
     const from = firstDay > addDays(ctx.today, -27) ? firstDay : addDays(ctx.today, -27);
     const window = dayRange(from, ctx.today);
@@ -102,19 +106,28 @@ export function habitMetrics(ctx: MetricContext): Record<string, MetricValue> {
   }
 
   const habits = habitList(ctx);
-  const rates = habits.map((h) => h.rate).filter((r): r is number => r !== null);
-  out['habits.consistency'] = habits.length
-    ? metric(ctx, {
-        id: 'habits.consistency',
-        label: 'Habit consistency',
-        value: rates.length ? Math.round((rates.reduce((a, b) => a + b, 0) / rates.length) * 100) : null,
-        unit: '%',
-        ratio: rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null,
-        period: 'last 28 days',
-        source: sourceLabel(ctx, db, [], 'dailyLog'),
-        calculation: 'Average, across all habit checkboxes, of ticked days ÷ logged days (28-day window).',
-      })
-    : missing(ctx, { id: 'habits.consistency', label: 'Habit consistency', unit: '%', period: 'last 28 days', source: sourceLabel(ctx, db, [], 'dailyLog'), calculation: 'Average habit completion.', note: none });
+  const avgRate = mean(habits.map((h) => h.rate).filter((r): r is number => r !== null));
+  out['habits.consistency'] =
+    avgRate !== null
+      ? metric(ctx, {
+          id: 'habits.consistency',
+          label: 'Habit consistency',
+          value: Math.round(avgRate * 100),
+          unit: '%',
+          ratio: avgRate,
+          period: 'last 28 days',
+          source: sourceLabel(ctx, db, [], 'dailyLog'),
+          calculation: 'Average, across all habit checkboxes, of ticked days ÷ logged days (28-day window).',
+        })
+      : missing(ctx, {
+          id: 'habits.consistency',
+          label: 'Habit consistency',
+          unit: '%',
+          period: 'last 28 days',
+          source: sourceLabel(ctx, db, [], 'dailyLog'),
+          calculation: 'Average habit completion.',
+          note: !logs.length ? none : !habits.length ? `No habit checkbox columns found in ${db}.` : 'No daily log entries in the last 28 days.',
+        });
 
   return out;
 }

@@ -7,7 +7,7 @@ import type { NotionPropertySchema, NotionValue } from './types';
 
 type RichText = { plain_text?: string }[];
 
-function rich(v: unknown): string {
+export function readPlainText(v: unknown): string {
   return Array.isArray(v) ? (v as RichText).map((t) => t.plain_text ?? '').join('') : '';
 }
 
@@ -16,7 +16,7 @@ export function readText(p: NotionValue | undefined): string | null {
   switch (p.type) {
     case 'title':
     case 'rich_text': {
-      const s = rich(p[p.type]).trim();
+      const s = readPlainText(p[p.type]).trim();
       return s || null;
     }
     case 'select':
@@ -142,7 +142,13 @@ export function resolveFields(
 ): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   const used = new Set<string>();
-  for (const [field, spec] of Object.entries(specs)) {
+  const entries = Object.entries(specs);
+  // Resolve pinned properties first so an earlier regex cannot steal a pinned column.
+  const ordered = [
+    ...entries.filter(([, spec]) => spec.property),
+    ...entries.filter(([, spec]) => !spec.property),
+  ];
+  for (const [field, spec] of ordered) {
     // Avoid assigning one property to two logical fields (e.g. "Due" as both due and completedAt).
     const filtered = Object.fromEntries(Object.entries(schema).filter(([name]) => !used.has(name) || spec.types.includes('title')));
     const name = resolveField(filtered, spec);

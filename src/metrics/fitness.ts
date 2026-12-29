@@ -9,10 +9,9 @@ const counts = (w: Workout) => w.completed === true;
 export interface PersonalRecord {
   exercise: string;
   weight: number;
-  reps: number | null;
   unit: string | null;
   date: string;
-  previous: number | null;
+  previous: number;
 }
 
 function sessionsByDay(ws: Workout[]): Map<string, Workout[]> {
@@ -37,46 +36,65 @@ export function workoutHeatmap(ctx: MetricContext): HeatCell[] {
 
 /** A PR is a top weight for an exercise that beat every earlier entry. */
 export function personalRecords(ctx: MetricContext, limit = 6): PersonalRecord[] {
-  const entries = ctx.e.workouts
-    .filter(counts)
-    .flatMap((w) => w.exercises.filter((x) => x.weight != null).map((x) => ({ ...x, date: w.date })))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const byExDay = new Map<string, { key: string; exercise: string; weight: number; unit: string | null; date: string }>();
+  for (const w of ctx.e.workouts.filter(counts)) {
+    for (const x of w.exercises) {
+      if (x.weight == null) continue;
+      const key = x.exercise.toLowerCase();
+      const dayId = `${key}\0${w.date}`;
+      const cur = byExDay.get(dayId);
+      if (!cur || x.weight > cur.weight) {
+        byExDay.set(dayId, { key, exercise: x.exercise, weight: x.weight, unit: x.unit, date: w.date });
+      }
+    }
+  }
   const best = new Map<string, number>();
   const prs: PersonalRecord[] = [];
-  for (const e of entries) {
-    const key = e.exercise.toLowerCase();
-    const prev = best.get(key) ?? null;
-    if (prev === null || e.weight! > prev) {
-      best.set(key, e.weight!);
-      if (prev !== null) prs.push({ exercise: e.exercise, weight: e.weight!, reps: e.reps, unit: e.unit, date: e.date, previous: prev });
+  for (const e of [...byExDay.values()].sort((a, b) => a.date.localeCompare(b.date))) {
+    const prev = best.get(e.key) ?? null;
+    if (prev === null || e.weight > prev) {
+      best.set(e.key, e.weight);
+      if (prev !== null) prs.push({ exercise: e.exercise, weight: e.weight, unit: e.unit, date: e.date, previous: prev });
     }
   }
   return prs.sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit);
 }
 
-export function exerciseTrends(ctx: MetricContext, top = 3): { exercise: string; series: { date: string; value: number | null }[] }[] {
-  const byEx = new Map<string, Map<string, { date: string; value: number }>>();
+export function exerciseTrends(ctx: MetricContext, top = 3): { exercise: string; unit: string | null; series: { date: string; value: number | null }[] }[] {
+  const byEx = new Map<string, { exercise: string; unit: string | null; pts: Map<string, number> }>();
   for (const w of ctx.e.workouts.filter(counts)) {
     for (const x of w.exercises) {
       if (x.weight == null) continue;
-      let points = byEx.get(x.exercise);
-      if (!points) byEx.set(x.exercise, (points = new Map()));
-      const existing = points.get(w.date);
-      if (existing) existing.value = Math.max(existing.value, x.weight);
-      else points.set(w.date, { date: w.date, value: x.weight });
+      const key = x.exercise.toLowerCase();
+      let entry = byEx.get(key);
+      if (!entry) {
+        entry = { exercise: x.exercise, unit: x.unit, pts: new Map() };
+        byEx.set(key, entry);
+      } else if (entry.unit == null && x.unit != null) {
+        entry.unit = x.unit;
+      }
+      const prev = entry.pts.get(w.date);
+      if (prev == null || x.weight > prev) entry.pts.set(w.date, x.weight);
     }
   }
-  return [...byEx.entries()]
-    .sort((a, b) => b[1].size - a[1].size)
+  return [...byEx.values()]
+    .sort((a, b) => b.pts.size - a.pts.size)
     .slice(0, top)
-    .map(([exercise, pts]) => ({ exercise, series: [...pts.values()].sort((a, b) => a.date.localeCompare(b.date)) }));
+    .map(({ exercise, unit, pts }) => ({
+      exercise,
+      unit,
+      series: [...pts.entries()]
+        .map(([date, value]) => ({ date, value }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    }));
 }
 
 export function fitnessMetrics(ctx: MetricContext): Record<string, MetricValue> {
   const out: Record<string, MetricValue> = {};
   const ws = ctx.e.workouts.filter(counts);
   const db = ctx.e.workouts[0]?.prov.database ?? 'Workouts';
-  const src = sourceLabel(ctx, db, ['date', 'duration'], 'workout');
+  const entity = ctx.fieldNames.training ? 'training' : 'workout';
+  const src = sourceLabel(ctx, db, ['date', 'duration'], entity);
   const none = 'No workout log found in Notion yet (Build a Better Me is awaiting intake).';
   const target = dashboardConfig.targets.workoutsPerWeek;
 
@@ -94,12 +112,12 @@ export function fitnessMetrics(ctx: MetricContext): Record<string, MetricValue> 
   }
 
   const byDay = sessionsByDay(ws);
-  const inLast = (n: number) => ws.filter((w) => w.date > addDays(ctx.today, -n) && w.date <= ctx.today);
   const thisWeek = startOfWeek(ctx.today);
   const weeks = Array.from({ length: 12 }, (_, i) => addDays(thisWeek, -7 * (11 - i)));
   const perWeek = weeks.map((wk) => ({ date: wk, value: ws.filter((w) => w.date >= wk && w.date < addDays(wk, 7)).length }));
-  const last7 = inLast(7);
-  const prev7 = ws.filter((w) => w.date > addDays(ctx.today, -14) && w.date <= addDays(ctx.today, -7)).length;
+  const cut7 = addDays(ctx.today, -7);
+  const last7 = ws.filter((w) => w.date > cut7 && w.date <= ctx.today);
+  const prev7 = ws.filter((w) => w.date > addDays(ctx.today, -14) && w.date <= cut7).length;
 
   out['fitness.workouts7d'] = metric(ctx, {
     id: 'fitness.workouts7d',
@@ -120,10 +138,36 @@ export function fitnessMetrics(ctx: MetricContext): Record<string, MetricValue> 
   for (let wk = startWk; ws.some((w) => w.date >= wk && w.date < addDays(wk, 7)); wk = addDays(wk, -7)) weekStreak++;
   out['fitness.weekStreak'] = metric(ctx, { id: 'fitness.weekStreak', label: 'Training streak', value: weekStreak, unit: 'weeks', period: 'current', source: src, calculation: 'Consecutive calendar weeks (Mon–Sun) with at least one workout.' });
 
-  const minutes = last7.reduce((a, w) => a + (w.durationMin ?? 0), 0);
-  out['fitness.minutes7d'] = last7.some((w) => w.durationMin != null)
-    ? metric(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', value: minutes, unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of workout durations in the last 7 days.' })
-    : missing(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of durations.', note: 'No duration property on workout rows.' });
+  const hasAnyDuration = ws.some((w) => w.durationMin != null);
+  const last7WithDuration = last7.filter((w) => w.durationMin != null);
+  const minutes = last7WithDuration.reduce((a, w) => a + w.durationMin!, 0);
+  if (last7.length === 0) {
+    out['fitness.minutes7d'] = hasAnyDuration
+      ? metric(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', value: 0, unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of workout durations in the last 7 days.', note: 'No completed workouts in the last 7 days.' })
+      : missing(ctx, { id: 'fitness.minutes7d', label: 'Training time · 7 days', unit: 'min', period: 'last 7 days', source: src, calculation: 'Sum of durations.', note: 'No duration property on workout rows.' });
+  } else if (last7WithDuration.length > 0) {
+    const missingCount = last7.length - last7WithDuration.length;
+    out['fitness.minutes7d'] = metric(ctx, {
+      id: 'fitness.minutes7d',
+      label: 'Training time · 7 days',
+      value: minutes,
+      unit: 'min',
+      period: 'last 7 days',
+      source: src,
+      calculation: 'Sum of workout durations in the last 7 days.',
+      ...(missingCount > 0 ? { note: `${missingCount} recent workout${missingCount === 1 ? '' : 's'} missing duration.` } : {}),
+    });
+  } else {
+    out['fitness.minutes7d'] = missing(ctx, {
+      id: 'fitness.minutes7d',
+      label: 'Training time · 7 days',
+      unit: 'min',
+      period: 'last 7 days',
+      source: src,
+      calculation: 'Sum of durations.',
+      note: hasAnyDuration ? 'Duration not recorded for workouts in the last 7 days.' : 'No duration property on workout rows.',
+    });
+  }
 
   const lastDate = [...byDay.keys()].filter((d) => d <= ctx.today).sort().pop() ?? null;
   out['fitness.lastWorkout'] = lastDate

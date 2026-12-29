@@ -110,7 +110,6 @@ describe('NotionApiSource bounded concurrency & determinism', () => {
     expect(jittered.documents.map((d) => d.id)).toEqual(baseline.documents.map((d) => d.id));
     expect(jittered.facts).toEqual(baseline.facts);
     expect(jittered.errors).toEqual(baseline.errors);
-    expect(jittered.unmapped).toEqual(baseline.unmapped);
     expect(jittered).toEqual(baseline);
   });
 
@@ -176,9 +175,8 @@ describe('NotionApiSource bounded concurrency & determinism', () => {
 
     const bundle = await new NotionApiSource('secret_test', () => NOW, fetchPartialDiscovery).load();
 
-    // Healthy discovered source ('Daily Log') and unmapped entry ('Recipes') are preserved.
-    expect(bundle.dataSources.some((d) => d.origin === 'discovered' && d.title === 'Daily Log')).toBe(true);
-    expect(bundle.unmapped).toEqual([{ id: 'ds-misc', title: 'Recipes' }]);
+    // Healthy discovered source ('Daily Log') is preserved when another discovered source fails.
+    expect(bundle.dataSources.some((d) => d.title === 'Daily Log')).toBe(true);
     // The failing discovered source is reported in errors without wiping out the rest of discovery.
     expect(bundle.errors.some((e) => e.includes('Workouts') && e.includes('404'))).toBe(true);
   });

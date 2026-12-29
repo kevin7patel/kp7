@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { computeDashboard } from '../src/metrics';
+import { normalize } from '../src/pipeline/normalize';
 import { runPipeline } from '../src/pipeline/run';
 import { McpSnapshotSource } from '../src/pipeline/sources/mcpSnapshot';
-import { NotionApiError, NotionApiSource } from '../src/pipeline/sources/notionApi';
-import { decryptJson, generateKey } from '../src/shared/crypto';
+import { NotionApiSource } from '../src/pipeline/sources/notionApi';
+import type { RawBundle } from '../src/pipeline/sources/types';
+import { DecryptError, decryptJson, encryptJson, generateKey } from '../src/shared/crypto';
 import type { DashboardPayload, EncryptedEnvelope } from '../src/shared/types';
 import { createNotionMock, type MockOptions } from './fixtures/notionMock';
 
@@ -119,11 +121,19 @@ describe('Notion API adapter → pipeline (verified Tasks/Projects schema, inven
     expect(p.facts[0]!.text).toBe('Status: awaiting intake (fixture).');
   });
 
-  it('falls back to legacy database endpoints and retries on 429', async () => {
-    const { result, mock } = await run({ legacy: true, rateLimitOnce: true });
+  it('falls back to legacy database endpoints when data sources are unavailable', async () => {
+    const { result, mock } = await run({ legacy: true });
     expect(result.ok).toBe(true);
     expect(result.payload!.entities.tasks).toHaveLength(7);
     expect(mock.calls.some((c) => c.includes('@2022-06-28'))).toBe(true);
+  });
+
+  it('retries on 429 rate-limited responses and succeeds', async () => {
+    const { result, mock } = await run({ legacy: false, rateLimitOnce: true });
+    expect(result.ok).toBe(true);
+    expect(result.payload!.entities.tasks).toHaveLength(7);
+    const firstCall = mock.calls[0]!;
+    expect(mock.calls.filter((c) => c === firstCall).length).toBeGreaterThanOrEqual(2);
   });
 
   it('fails the sync when a required source is unshared, keeping the last good payload', async () => {
@@ -142,7 +152,6 @@ describe('Notion API adapter → pipeline (verified Tasks/Projects schema, inven
     expect(result.ok).toBe(false);
     expect(result.error!.code).toBe('notion_401');
     expect(existsSync(join(outDir, 'dashboard.json'))).toBe(false);
-    expect(new NotionApiError('x', 401, 'unauthorized')).toBeInstanceOf(Error);
   });
 
   it('publishes an encrypted payload that decrypts to the same data, and skips unchanged content', async () => {
@@ -236,6 +245,101 @@ describe('MCP snapshot adapter', () => {
     expect(m.focus[0]!.reason).toBe('Top 3 · #2 — Check Example.com first');
     expect(result.payload!.entities.tasks[0]!.priorityRank).toBe(1);
     expect(result.payload!.entities.tasks[0]!.nextAction).toBe('Check Example.com first'); // Markdown links → plain text, like the API
+  });
+});
+
+describe('Wave 1A regression tests', () => {
+  it('decryptJson throws DecryptError on malformed base64url or wrong-length key', async () => {
+    const env = await encryptJson({ ok: true }, generateKey(), NOW.toISOString());
+    await expect(decryptJson(env, 'not!valid!base64')).rejects.toBeInstanceOf(DecryptError);
+    await expect(decryptJson(env, 'AAAA')).rejects.toBeInstanceOf(DecryptError);
+  });
+
+  it('normalizes ISO timestamp and date+time title strings without throwing RangeError', () => {
+    const raw: RawBundle = {
+      source: { kind: 'notion-api', label: 'test', capturedAt: NOW.toISOString(), coverage: 'full', notes: [] },
+      dataSources: [
+        {
+          databaseId: 'dblog',
+          dataSourceId: null,
+          title: 'Daily Log',
+          entity: 'dailyLog',
+          schema: { Day: { name: 'Day', type: 'title' } },
+          rows: [
+            { id: 'l1', url: null, parentTitle: null, createdAt: null, lastEditedAt: null, properties: { Day: { type: 'title', title: [{ plain_text: '2026-10-02T14:30:00Z' }] } } },
+            { id: 'l2', url: null, parentTitle: null, createdAt: null, lastEditedAt: null, properties: { Day: { type: 'title', title: [{ plain_text: '2026-10-01 09:15' }] } } },
+          ],
+        },
+      ],
+      documents: [],
+      facts: [],
+      errors: [],
+    };
+    const result = normalize(raw, TZ);
+    expect(result.entities.dailyLogs.map((d) => d.date)).toEqual(['2026-10-02', '2026-10-01']);
+  });
+
+  it('resolves a numeric Top 3 property to a number', () => {
+    const raw: RawBundle = {
+      source: { kind: 'notion-api', label: 'test', capturedAt: NOW.toISOString(), coverage: 'full', notes: [] },
+      dataSources: [
+        {
+          databaseId: 'tasksdb',
+          dataSourceId: null,
+          title: 'Tasks',
+          entity: 'task',
+          schema: { Name: { name: 'Name', type: 'title' }, 'Top 3': { name: 'Top 3', type: 'number' } },
+          rows: [
+            { id: 't1', url: null, parentTitle: null, createdAt: null, lastEditedAt: null, properties: { Name: { type: 'title', title: [{ plain_text: 'Priority item' }] }, 'Top 3': { type: 'number', number: 2 } } },
+          ],
+        },
+      ],
+      documents: [],
+      facts: [],
+      errors: [],
+    };
+    const result = normalize(raw, TZ);
+    expect(result.entities.tasks[0]!.top3).toBe(2);
+  });
+
+  it('does not overwrite existing dashboard.json when verification fails', async () => {
+    const outDir = await mkdtemp(join(tmpdir(), 'kp7-'));
+    await writeFile(join(outDir, 'dashboard.json'), '{"last":"good"}');
+    const badBundle: RawBundle = {
+      source: { kind: 'notion-api', label: 'test', capturedAt: NOW.toISOString(), coverage: 'full', notes: [] },
+      dataSources: [
+        {
+          databaseId: 'tasksdb',
+          dataSourceId: null,
+          title: 'Tasks',
+          entity: 'task',
+          schema: { Name: { name: 'Name', type: 'title' } },
+          rows: [{ id: 'dup-1', url: null, parentTitle: null, createdAt: null, lastEditedAt: null, properties: { Name: { type: 'title', title: [{ plain_text: 'Task' }] } } }],
+        },
+        {
+          databaseId: 'projdb',
+          dataSourceId: null,
+          title: 'Projects',
+          entity: 'project',
+          schema: { Name: { name: 'Name', type: 'title' } },
+          rows: [{ id: 'dup-1', url: null, parentTitle: null, createdAt: null, lastEditedAt: null, properties: { Name: { type: 'title', title: [{ plain_text: 'Project' }] } } }],
+        },
+      ],
+      documents: [],
+      facts: [],
+      errors: [],
+    };
+    const result = await runPipeline({
+      source: 'auto',
+      outDir,
+      publish: false,
+      now: NOW,
+      snapshotFile: '',
+      adapter: { kind: 'notion-api', load: async () => badBundle },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error!.message).toMatch(/Invariant checks failed/);
+    expect(await readFile(join(outDir, 'dashboard.json'), 'utf8')).toBe('{"last":"good"}');
   });
 });
 

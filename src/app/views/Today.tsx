@@ -103,17 +103,20 @@ function DayPulse({ model }: { model: DashboardModel }) {
 function DayPlan({ model }: { model: DashboardModel }) {
   const { ctx } = model;
   if (!model.buckets) {
+    const statusOk = model.capabilities.status;
     const top = ctx.e.tasks.filter((t) => !t.parentTitle);
     const rows = areaCounts(top).map((a) => ({ label: areaLabel(a.area), value: a.count }));
     return (
       <Card title="Day plan" hint="Overdue · Today · Afternoon · Tonight" icon="calendar">
-        <EmptyState title="Time buckets need due dates and status" icon="calendar">
-          Your Tasks database is readable as titles only right now, so nothing here pretends to know what is due. Once the Notion token is connected, tasks drop into Overdue / Today / Afternoon / Tonight automatically.
+        <EmptyState title={statusOk ? 'Time buckets need due dates' : 'Time buckets need due dates and status'} icon="calendar">
+          {statusOk
+            ? 'Task status is connected, but no due-date property is readable right now. Add or expose a due-date property in Notion to populate Overdue / Today / Afternoon / Tonight.'
+            : 'Your Tasks database is readable as titles only right now, so nothing here pretends to know what is due. Once the Notion token is connected, tasks drop into Overdue / Today / Afternoon / Tonight automatically.'}
         </EmptyState>
         <div style={{ marginTop: 16 }}>
           <div className="card-head" style={{ marginBottom: 8 }}>
             <h3>Where the {top.length} top-level tasks sit</h3>
-            <span className="hint">area derived from titles</span>
+            <span className="hint">{ctx.taskFields.area === 'derived' ? 'area derived from titles' : 'by area'}</span>
             <span className="right">
               <a className="btn ghost" href="#/tasks">
                 All tasks →

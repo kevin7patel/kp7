@@ -1,4 +1,4 @@
-import { dayKey } from '../shared/dates';
+import { addDays, dayKey } from '../shared/dates';
 import type { DashboardPayload, Entities, FieldSource, MetricValue, Quality, SourceInfo } from '../shared/types';
 
 export interface MetricContext {
@@ -58,4 +58,11 @@ export const round = (n: number, dp = 0) => {
 
 export function mean(values: number[]): number | null {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+}
+
+/** Consecutive days (ending today or yesterday) for which `hasDay` is true. */
+export function dayStreak(today: string, hasDay: (date: string) => boolean): number {
+  let streak = 0;
+  for (let k = hasDay(today) ? today : addDays(today, -1); hasDay(k); k = addDays(k, -1)) streak++;
+  return streak;
 }

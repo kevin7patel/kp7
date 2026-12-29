@@ -50,8 +50,8 @@ function Fitness({ model, facts }: { model: DashboardModel; facts: Fact[] }) {
             <Card className="span-4" title="Personal records">
               {model.prs.length ? (
                 <div className="list">
-                  {model.prs.slice(0, 5).map((p) => (
-                    <div className="row" key={`${p.exercise}-${p.date}`}>
+                  {model.prs.slice(0, 5).map((p, i) => (
+                    <div className="row" key={`${p.exercise}-${p.date}-${i}`}>
                       <span className="title">
                         {p.exercise}
                         <small>{fmtDay(p.date)}</small>
@@ -68,14 +68,17 @@ function Fitness({ model, facts }: { model: DashboardModel; facts: Fact[] }) {
             </Card>
           </div>
           <div className="grid">
-            {model.exerciseTrends.map((t) => (
-              <Card key={t.exercise} className="span-4" title={t.exercise} hint="top weight per session" color={DOMAIN_COLOR.fitness}>
-                <div style={{ fontWeight: 660, fontSize: 26, marginBottom: 6 }}>
-                  {fmtNum(t.series[t.series.length - 1]!.value ?? 0)} <span className="tag">lb</span>
-                </div>
-                <Sparkline series={t.series} color={DOMAIN_COLOR.fitness} label={`${t.exercise} trend`} format={(v) => `${v} lb`} />
-              </Card>
-            ))}
+            {model.exerciseTrends.map((t) => {
+              const unit = t.unit ?? 'lb';
+              return (
+                <Card key={t.exercise} className="span-4" title={t.exercise} hint="top weight per session" color={DOMAIN_COLOR.fitness}>
+                  <div style={{ fontWeight: 660, fontSize: 26, marginBottom: 6 }}>
+                    {fmtNum(t.series[t.series.length - 1]!.value ?? 0)} <span className="tag">{unit}</span>
+                  </div>
+                  <Sparkline series={t.series} color={DOMAIN_COLOR.fitness} label={`${t.exercise} trend`} format={(v) => `${v} ${unit}`} />
+                </Card>
+              );
+            })}
             <Card className="span-12" title="Recent workouts">
               <div className="list">
                 {[...model.ctx.e.workouts]

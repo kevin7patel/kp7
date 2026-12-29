@@ -97,7 +97,7 @@ export function useDashboard() {
           modeRef.current = null;
           hasPayloadRef.current = false;
           lastHmacRef.current = null;
-          setState((s) => ({ ...s, status: 'disconnected', payload: null, mode: null }));
+          setState((s) => ({ ...s, status: 'disconnected', payload: null, mode: null, offline: false }));
           return;
         }
 
@@ -106,7 +106,7 @@ export function useDashboard() {
         if (!key) {
           hasPayloadRef.current = false;
           lastHmacRef.current = null;
-          setState((s) => ({ ...s, status: 'locked', payload: null, mode: 'encrypted' }));
+          setState((s) => ({ ...s, status: 'locked', payload: null, mode: 'encrypted', offline: false }));
           return;
         }
         if (needsNewerApp(res.data) && hasPayloadRef.current) {
@@ -181,7 +181,12 @@ export function useDashboard() {
           setState((s) => ({
             ...s,
             lastRun: run ?? s.lastRun,
-            message: run?.conclusion === 'success' ? { kind: 'info', text: 'Synced from Notion just now.' } : { kind: 'error', text: run ? `Sync run ${run.conclusion}. See GitHub Actions for details.` : 'Sync is still running — data will refresh automatically.' },
+            message:
+              run?.conclusion === 'success'
+                ? { kind: 'info', text: 'Synced from Notion just now.' }
+                : run
+                  ? { kind: 'error', text: `Sync run ${run.conclusion}. See GitHub Actions for details.` }
+                  : { kind: 'info', text: 'Sync is still running — data will refresh automatically.' },
           }));
         } else {
           await load({ silent: true });

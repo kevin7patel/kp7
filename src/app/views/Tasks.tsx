@@ -1,12 +1,13 @@
 import { memo, useMemo, useState } from 'react';
 import { areaLabel } from '../../shared/areas';
+import { dayKey } from '../../shared/dates';
 import type { StatusGroup, Task } from '../../shared/types';
 import type { DashboardModel } from '../../metrics';
-import { areaCounts, openTasks, priorityCounts, statusCounts } from '../../metrics/tasks';
+import { areaCounts, isOpen, openTasks, priorityCounts, statusCounts } from '../../metrics/tasks';
 import type { AreaFilter } from '../App';
 import { HBars } from '../components/charts';
 import { Card, EmptyState, Seg, StatTile, TaskRow } from '../components/ui';
-import { DOMAIN_COLOR } from '../format';
+import { DOMAIN_COLOR, shortDay } from '../format';
 import { AreaSeg } from './Today';
 
 type StatusFilter = 'open' | 'waiting' | 'blocked' | 'done' | 'all';
@@ -19,22 +20,39 @@ function appendTask(groups: Map<string, Task[]>, key: string, task: Task) {
   else groups.set(key, [task]);
 }
 
-/** Parent rows followed by their sub-tasks, so hierarchy reads naturally. */
+/** Parent rows followed by their sub-tasks (recursively), so hierarchy reads naturally. */
 function withChildren(tasks: Task[]): Task[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const byTitle = new Map<string, Task>();
+  for (const t of tasks) {
+    if (!byTitle.has(t.title)) byTitle.set(t.title, t);
+  }
   const children = new Map<string, Task[]>();
   const tops: Task[] = [];
-  const titles = new Set(tasks.map((t) => t.title));
   for (const t of tasks) {
-    if (t.parentTitle && titles.has(t.parentTitle)) appendTask(children, t.parentTitle, t);
+    const parent =
+      (t.parentId && t.parentId !== t.id ? byId.get(t.parentId) : undefined) ??
+      (!t.parentId && t.parentTitle && t.parentTitle !== t.title ? byTitle.get(t.parentTitle) : undefined);
+    if (parent) appendTask(children, parent.id, t);
     else tops.push(t);
   }
-  return tops.flatMap((t) => [t, ...(children.get(t.title) ?? [])]);
+  const out: Task[] = [];
+  const visited = new Set<string>();
+  const visit = (t: Task) => {
+    if (visited.has(t.id)) return;
+    visited.add(t.id);
+    out.push(t);
+    for (const c of children.get(t.id) ?? []) visit(c);
+  };
+  for (const t of tops) visit(t);
+  for (const t of tasks) visit(t);
+  return out;
 }
 
 function matches(t: Task, f: StatusFilter): boolean {
   const g: StatusGroup | null = t.statusGroup;
   if (f === 'all') return true;
-  if (f === 'open') return g !== null && g !== 'done' && !t.deferred;
+  if (f === 'open') return isOpen(t);
   if (f === 'waiting') return g === 'waiting' || t.waitingOnKevin === true;
   if (f === 'blocked') return g === 'blocked' || t.blocked === true;
   return g === 'done';
@@ -57,7 +75,8 @@ export function Tasks({ model, area, setArea }: { model: DashboardModel; area: A
   }, [ctx.e.tasks, effective, q]);
 
   const shown = groups.reduce((a, g) => a + g.tasks.length, 0);
-  const base = statusOk ? openTasks(ctx) : ctx.e.tasks.filter((t) => !t.parentTitle);
+  const open = useMemo(() => (statusOk ? openTasks(ctx) : []), [ctx, statusOk]);
+  const base = statusOk ? open : ctx.e.tasks.filter((t) => !t.parentTitle);
   const areaRows = areaCounts(base).map((a) => ({ label: areaLabel(a.area), value: a.count }));
   const derivedArea = ctx.taskFields.area === 'derived';
 
@@ -133,13 +152,13 @@ export function Tasks({ model, area, setArea }: { model: DashboardModel; area: A
 
         <div className="span-4 stack">
           {statusOk && (
-            <Card title="Active by status" icon="tasks" hint={`${openTasks(ctx).length} active`}>
-              <HBars rows={statusCounts(openTasks(ctx)).map((r) => ({ label: r.label, value: r.count }))} color={DOMAIN_COLOR.tasks} label="Active tasks by status" />
+            <Card title="Active by status" icon="tasks" hint={`${open.length} active`}>
+              <HBars rows={statusCounts(open).map((r) => ({ label: r.label, value: r.count }))} color={DOMAIN_COLOR.tasks} label="Active tasks by status" />
             </Card>
           )}
           {ctx.taskFields.priority === 'notion' && (
             <Card title="Active by priority" icon="flag">
-              <HBars rows={priorityCounts(openTasks(ctx)).map((r) => ({ label: r.label, value: r.count }))} color={DOMAIN_COLOR.tasks} label="Active tasks by priority" />
+              <HBars rows={priorityCounts(open).map((r) => ({ label: r.label, value: r.count }))} color={DOMAIN_COLOR.tasks} label="Active tasks by priority" />
             </Card>
           )}
           <Card title={statusOk ? 'Active by area' : 'Tasks by area'} hint={derivedArea ? 'derived from titles' : 'Notion Area · empty = unclassified'} icon="progress">
@@ -160,7 +179,7 @@ export function Tasks({ model, area, setArea }: { model: DashboardModel; area: A
             {model.recentDone.length ? (
               <div className="list">
                 {model.recentDone.map((t) => (
-                  <TaskRow key={t.id} t={t} today={ctx.today} tz={ctx.tz} showStatus={false} reason={t.completedAt ? `done ${new Date(t.completedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}${t.completedAtSource === 'derived' ? ' (by last edit)' : ''}` : undefined} />
+                  <TaskRow key={t.id} t={t} today={ctx.today} tz={ctx.tz} showStatus={false} reason={t.completedAt ? `done ${shortDay(dayKey(t.completedAt, ctx.tz))}` : undefined} />
                 ))}
               </div>
             ) : (

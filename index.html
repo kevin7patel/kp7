@@ -7,8 +7,8 @@
     <meta name="description" content="Kevin's personal performance dashboard — Notion is the source of truth." />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f3f2ee" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0a0b0c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#07090c" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -17,22 +17,23 @@
     <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <script>
-      // Apply the saved theme before first paint to avoid a flash.
+      // Apply the resolved theme before first paint to avoid a flash.
       (function () {
         try {
           var t = localStorage.getItem('kp7.theme');
-          if (t === 'light' || t === 'dark') {
-            document.documentElement.setAttribute('data-theme', t);
-            var c = t === 'dark' ? '#0a0b0c' : '#f3f2ee';
-            document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.setAttribute('content', c); });
-          }
+          var resolved = (t === 'light' || t === 'dark')
+            ? t
+            : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          document.documentElement.setAttribute('data-theme', resolved);
+          var c = resolved === 'dark' ? '#07090c' : '#eef1f4';
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.setAttribute('content', c); });
         } catch (e) {}
       })();
     </script>
     <style>
-      html { background: #f3f2ee; }
-      @media (prefers-color-scheme: dark) { html:not([data-theme='light']) { background: #0a0b0c; } }
-      html[data-theme='dark'] { background: #0a0b0c; }
+      html { background: #eef1f4; }
+      @media (prefers-color-scheme: dark) { html:not([data-theme='light']) { background: #07090c; } }
+      html[data-theme='dark'] { background: #07090c; }
     </style>
   </head>
   <body>

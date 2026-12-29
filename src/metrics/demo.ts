@@ -56,17 +56,19 @@ export function demoPayload(now: Date, tz: string): DashboardPayload {
     if (i % 11 === 3) status = 'Blocked';
     if (i % 9 === 4) status = 'Waiting on Kevin';
     const done = status === 'Done';
-    const withTime = offset === 0 && r() < 0.6;
+    const timeBucket = offset === 0 && r() < 0.6 ? (r() < 0.5 ? 'Afternoon' : 'Tonight') : null;
+    const priorityIdx = Math.floor(r() * 3);
+    const priority = (['High', 'Medium', 'Low'] as const)[priorityIdx]!;
     tasks.push({
       id: `demo-task-${i}`,
       title: i >= TASK_TITLES.length ? `${title} (${Math.floor(i / TASK_TITLES.length) + 1})` : title,
       url: null,
       status,
       statusGroup: done ? 'done' : status === 'Blocked' ? 'blocked' : status.startsWith('Waiting') ? 'waiting' : status === 'In progress' ? 'in_progress' : 'todo',
-      due: withTime ? iso(due, 13 + Math.floor(r() * 10)) : due,
-      dueHasTime: withTime,
-      priority: ['High', 'Medium', 'Low'][Math.floor(r() * 3)]!,
-      priorityRank: 2 + Math.floor(r() * 3),
+      due,
+      dueHasTime: false,
+      priority,
+      priorityRank: priorityIdx + 1,
       owner: r() < 0.5 ? 'Kevin' : 'Agent',
       list: r() < 0.6 ? 'Kevin' : 'Agent help',
       deferred: false,
@@ -74,9 +76,8 @@ export function demoPayload(now: Date, tz: string): DashboardPayload {
       nextAction: r() < 0.7 ? 'Demo next step' : null,
       waitingOnKevin: status.startsWith('Waiting'),
       blocked: status === 'Blocked',
-      timeBucket: null,
+      timeBucket,
       area,
-      areaSource: 'notion',
       parentId: null,
       parentTitle: null,
       projectIds: [],
@@ -95,8 +96,6 @@ export function demoPayload(now: Date, tz: string): DashboardPayload {
       id: `demo-log-${i}`,
       date,
       checks: { 'Morning check-in': r() > 0.18, 'Evening journal': r() > 0.32, 'Steps 8k': r() > 0.4, 'No phone after 10': r() > 0.5 },
-      win: null,
-      improvement: null,
       prov,
     }));
 
@@ -177,7 +176,6 @@ export function demoPayload(now: Date, tz: string): DashboardPayload {
       workouts,
       nutrition,
       health,
-      automations: [],
       documents: [],
     },
     taskFields: { status: 'notion', due: 'notion', priority: 'notion', owner: 'notion', list: 'notion', top3: 'notion', nextAction: 'notion', waitingOnKevin: 'notion', blocked: 'notion', timeBucket: 'derived', completedAt: 'notion', area: 'notion', hierarchy: 'unavailable' },

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { DashState, useDashboard } from '../data/useDashboard';
 import { UNREADABLE } from '../data/unreadable';
-import { Icon } from '../components/Icon';
 import { ReloadButton } from '../components/ReloadButton';
+import { Card } from '../components/ui';
 
 /** Shown when there is no data to render: loading, locked, wrong key, unreadable, or nothing published. */
 export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeof useDashboard> }) {
@@ -20,11 +20,7 @@ export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeo
   if (state.status === 'locked' || state.status === 'badkey') {
     return (
       <div className="center-screen">
-        <section className="card">
-          <div className="card-head">
-            <Icon name="lock" />
-            <h3>{state.status === 'badkey' ? 'That key can’t unlock this data' : 'Unlock your dashboard'}</h3>
-          </div>
+        <Card title={state.status === 'badkey' ? 'That key can’t unlock this data' : 'Unlock your dashboard'} icon="lock">
           <p style={{ color: 'var(--text-2)', fontSize: 14, marginTop: 0 }}>
             Your Notion data is published encrypted because the repository is public. Open your private unlock link, or paste the dashboard key. It is stored only on this device.
           </p>
@@ -51,7 +47,7 @@ export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeo
               </button>
             </div>
           </form>
-        </section>
+        </Card>
       </div>
     );
   }
@@ -60,11 +56,7 @@ export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeo
     const { title, detail } = UNREADABLE[state.status];
     return (
       <div className="center-screen">
-        <section className="card">
-          <div className="card-head">
-            <Icon name="alert" />
-            <h3>{title}</h3>
-          </div>
+        <Card title={title} icon="alert">
           <p style={{ color: 'var(--text-2)', fontSize: 14, marginTop: 0 }}>{detail} Your dashboard key is still saved on this device; there is no need to enter it again.</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <ReloadButton className="btn primary" />
@@ -72,18 +64,14 @@ export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeo
               Preview with demo data
             </button>
           </div>
-        </section>
+        </Card>
       </div>
     );
   }
 
   return (
     <div className="center-screen">
-      <section className="card">
-        <div className="card-head">
-          <Icon name="sources" />
-          <h3>{state.offline ? 'Offline — no cached data yet' : 'No data published yet'}</h3>
-        </div>
+      <Card title={state.offline ? 'Offline — no cached data yet' : 'No data published yet'} icon="sources">
         <p style={{ color: 'var(--text-2)', fontSize: 14, marginTop: 0 }}>
           {state.offline
             ? 'Reconnect to load your dashboard. It will refresh automatically when you are back online.'
@@ -100,7 +88,7 @@ export function Gate({ state, dash }: { state: DashState; dash: ReturnType<typeo
             Preview with demo data
           </button>
         </div>
-      </section>
+      </Card>
     </div>
   );
 }

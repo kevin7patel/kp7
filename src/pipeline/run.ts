@@ -65,15 +65,31 @@ async function stage<T>(stages: StageResult[], name: StageResult['stage'], fn: (
   }
 }
 
-/** Errors are reduced to a code + generic message so nothing sensitive reaches public logs. */
+const NOTION_STATUS_MESSAGES: Record<number, string> = {
+  401: 'Notion rejected the token (401). Re-create the integration secret.',
+  403: 'Integration lacks access (403).',
+  404: 'Database not shared with the integration (404).',
+};
+
+/** Errors are reduced to a code + sanitized message so raw upstream API bodies do not leak to public logs. */
 function publicError(err: unknown): { code: string; message: string } {
-  if ((err as { required?: boolean }).required) return { code: 'required_source_failed', message: (err as Error).message };
   if (err instanceof NotionApiError) {
-    const map: Record<number, string> = { 401: 'Notion rejected the token (401). Re-create the integration secret.', 403: 'Integration lacks access (403).', 404: 'Database not shared with the integration (404).' };
-    return { code: `notion_${err.status}`, message: map[err.status] ?? `Notion API error ${err.status}` };
+    const meta = err as NotionApiError & { required?: boolean; database?: string };
+    const base = NOTION_STATUS_MESSAGES[err.status] ?? `Notion API error ${err.status}`;
+    if (meta.required) {
+      const prefix = meta.database ? `${meta.database}: ` : '';
+      return { code: 'required_source_failed', message: `${prefix}${base}` };
+    }
+    return { code: `notion_${err.status}`, message: base };
   }
-  const code = (err as { code?: string }).code ?? 'pipeline_error';
-  return { code, message: (err as Error).message };
+  if (err && typeof err === 'object') {
+    const obj = err as { required?: boolean; code?: unknown; message?: unknown };
+    const message = typeof obj.message === 'string' ? obj.message : String(err);
+    if (obj.required) return { code: 'required_source_failed', message };
+    const code = typeof obj.code === 'string' ? obj.code : 'pipeline_error';
+    return { code, message };
+  }
+  return { code: 'pipeline_error', message: String(err) };
 }
 
 export async function runPipeline(o: RunOptions): Promise<RunResult> {
@@ -110,31 +126,35 @@ export async function runPipeline(o: RunOptions): Promise<RunResult> {
       verification: { ok: false, checks: [] },
     };
 
-    await stage(stages, 'CALCULATE', async () => {
-      const model = computeDashboard(payload, o.now, payload.timezone);
-      const all = [...Object.values(model.metrics), ...model.health];
-      const missing = all.filter((m) => m.quality === 'missing').length;
-      return { value: null, detail: `${all.length} metrics (${all.length - missing} computed, ${missing} missing with reasons)` };
+    const model = await stage(stages, 'CALCULATE', async () => {
+      const m = computeDashboard(payload, o.now, payload.timezone);
+      const all = [...Object.values(m.metrics), ...m.health];
+      const missing = all.filter((x) => x.quality === 'missing').length;
+      return { value: m, detail: `${all.length} metrics (${all.length - missing} computed, ${missing} missing with reasons)` };
     });
 
-    // Invariants gate publication: a payload that fails them is never encrypted/published.
-    const verification = verify(payload, validated.bundle, o.now, norm.excluded);
+    // Invariants gate publication: a payload that fails them never overwrites disk or publishes.
+    const verification = verify(payload, validated.bundle, o.now, norm.excluded, model);
     payload.verification = verification;
 
     let published = false;
     let changed: boolean | null = null;
+    let contentHash: string | null = null;
     const plainPath = join(o.outDir, 'dashboard.json');
     const encPath = join(o.outDir, 'publish', 'dashboard.enc.json');
     await stage(stages, 'UPDATE', async () => {
+      if (!verification.ok) {
+        const passed = verification.checks.filter((c) => c.ok).length;
+        throw new Error(`Invariant checks failed (${passed}/${verification.checks.length}) — payload not written`);
+      }
       await mkdir(o.outDir, { recursive: true });
       await writeFile(plainPath, JSON.stringify(payload, null, 2));
       if (!o.publish) return { value: null, detail: `wrote ${plainPath}` };
-      if (!verification.ok) throw new Error('Invariant checks failed — encrypted payload not published');
       if (!o.key) throw Object.assign(new Error('DASHBOARD_KEY is not set'), { code: 'no_key' });
       await mkdir(dirname(encPath), { recursive: true });
       // Content hash ignores timestamps so unchanged Notion data does not produce a new commit.
       const stableFacts = payload.facts.map(({ capturedAt: _volatile, ...f }) => f);
-      const contentHash = await hmacHex(JSON.stringify({ e: payload.entities, f: stableFacts, s: payload.sourceMap, w: payload.sync.warnings }), o.key);
+      contentHash = await hmacHex(JSON.stringify({ e: payload.entities, f: stableFacts, s: payload.sourceMap, w: payload.sync.warnings }), o.key);
       const hashPath = join(o.outDir, 'publish', 'content.hmac');
       const previous = existsSync(hashPath) ? (await readFile(hashPath, 'utf8')).trim() : null;
       changed = previous !== contentHash;
@@ -155,23 +175,35 @@ export async function runPipeline(o: RunOptions): Promise<RunResult> {
         if (!same(dec)) throw new Error('Encrypted payload does not decrypt to the computed payload');
       }
       const passed = verification.checks.filter((c) => c.ok).length;
-      if (!verification.ok) throw new Error(`${passed}/${verification.checks.length} invariant checks passed`);
       return { value: null, detail: `${passed}/${verification.checks.length} invariants passed; output read back${published ? ' and decrypted' : ''} successfully` };
     });
 
-    payload.sync.ok = stages.every((s) => s.ok);
     await writeFile(plainPath, JSON.stringify(payload, null, 2));
-    return { ok: payload.sync.ok, payload, stages, published, changed };
+    if (published && o.key) {
+      const finalEnvelope: EncryptedEnvelope = {
+        ...(await encryptJson(payload, o.key, payload.generatedAt)),
+        ...(contentHash ? { contentHmac: contentHash } : {}),
+      };
+      await writeFile(encPath, JSON.stringify(finalEnvelope));
+    }
+    return { ok: true, payload, stages, published, changed };
   } catch (err) {
     return { ok: false, payload: null, stages, published: false, changed: null, error: publicError(err) };
   }
 }
 
+const VALID_SOURCES = new Set<RunOptions['source']>(['auto', 'api', 'snapshot']);
+
 async function main() {
   const args = new Map(process.argv.slice(2).map((a) => (a.includes('=') ? (a.replace(/^--/, '').split('=') as [string, string]) : [a.replace(/^--/, ''), 'true'])));
+  const rawSource = args.get('source') ?? 'auto';
+  if (!VALID_SOURCES.has(rawSource as RunOptions['source'])) {
+    console.error(`Invalid --source "${rawSource}". Expected one of: auto, api, snapshot.`);
+    process.exit(1);
+  }
   const outDir = args.get('out') ?? '.data';
   const result = await runPipeline({
-    source: (args.get('source') as RunOptions['source']) ?? 'auto',
+    source: rawSource as RunOptions['source'],
     outDir,
     publish: args.get('publish') === 'true',
     now: args.get('now') ? new Date(args.get('now')!) : new Date(),

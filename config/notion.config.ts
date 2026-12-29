@@ -18,7 +18,6 @@ export type EntityKind =
   | 'training'
   | 'nutrition'
   | 'health'
-  | 'automation'
   | 'ignore';
 
 export interface FieldSpec {
@@ -83,7 +82,6 @@ export const notionConfig = {
     { entity: 'workout', match: /workout|training|exercise|gym ?log|lifting|sessions?/i },
     { entity: 'nutrition', match: /nutrition|meals?|food|macros?|calorie/i },
     { entity: 'health', match: /health|body|biometric|weight|sleep|whoop|recovery|vitals/i },
-    { entity: 'automation', match: /automation|agent registry|registry/i },
     { entity: 'goal', match: /goals?\b|okrs?/i },
     { entity: 'project', match: /projects?\b/i },
   ] satisfies { entity: EntityKind; match: RegExp }[],
@@ -110,7 +108,6 @@ export const notionConfig = {
     inProgress: /progress|doing|active|started|working|underway/i,
     todo: /to.?do|not started|backlog|inbox|next|open|planned|new/i,
   },
-  /** Status / owner text meaning "this needs Kevin" (R14 "Waiting on you"). */
   /** Explicit "needs Kevin" wording only. A plain "Waiting" status means waiting on anyone. */
   waitingOnKevin: /waiting on kevin|needs? kevin|kevin to (decide|approve|review)|needs? (decision|approval)/i,
 
@@ -179,8 +176,6 @@ export const notionConfig = {
     dailyLog: {
       title: { types: ['title'] },
       date: { types: ['date', 'created_time'], names: [/date|day/i] },
-      win: { types: ['rich_text'], names: [/win/i] },
-      improvement: { types: ['rich_text'], names: [/improve|better|lesson/i] },
     },
     workout: {
       title: { types: ['title'] },
@@ -213,15 +208,6 @@ export const notionConfig = {
       title: { types: ['title'] },
       date: { types: ['date', 'created_time'], names: [/date|day/i] },
     },
-    automation: {
-      title: { types: ['title'] },
-      tool: { types: ['select', 'rich_text'], names: [/tool|platform|agent/i] },
-      status: { types: ['status', 'select'], names: [/status|state/i] },
-      external: { types: ['checkbox'], names: [/external|act/i] },
-      approval: { types: ['checkbox'], names: [/approval/i] },
-      lastRun: { types: ['date', 'last_edited_time'], names: [/last run|ran|run/i] },
-      cost: { types: ['number', 'formula'], names: [/cost|\$|price/i] },
-    },
   } satisfies Record<string, Record<string, FieldSpec>>,
 
   /** Number-property name → normalized health metric (unit inferred from the name). */
@@ -240,5 +226,3 @@ export const notionConfig = {
     { key: 'mood', label: 'Mood', match: /mood/i, unit: '/10' },
   ],
 };
-
-export type NotionConfig = typeof notionConfig;

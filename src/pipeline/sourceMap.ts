@@ -2,15 +2,24 @@
  * Builds the "what exists in Notion" map shown on the Sources screen:
  * each requested category → connected / partial / template / missing, with sources.
  */
+import { notionConfig } from '../../config/notion.config';
 import type { Category, Entities, Fact, FieldSource, SourceInfo, SourceMapEntry } from '../shared/types';
-import type { RawBundle } from './sources/types';
+import { notionUrl, type RawBundle } from './sources/types';
 
-const nUrl = (id: string) => `https://www.notion.so/${id.replace(/-/g, '')}`;
+const docSource = (match: RegExp, note: string) => {
+  const d = notionConfig.documents.find((x) => match.test(x.title));
+  return d ? [{ title: d.title, url: notionUrl(d.id), note }] : [];
+};
+
+const dbSource = (match: RegExp, note: string) => {
+  const d = notionConfig.databases.find((x) => match.test(x.name));
+  return d ? [{ title: d.name, url: notionUrl(d.id), note }] : [];
+};
 
 export function buildSourceMap(bundle: RawBundle, entities: Entities, taskFields: Record<string, FieldSource>, facts: Fact[]): SourceMapEntry[] {
   const src: SourceInfo = bundle.source;
   const ds = (entity: string) => bundle.dataSources.filter((d) => d.entity === entity || (entity === 'workout' && d.entity === 'training'));
-  const asSources = (entity: string, note: string) => ds(entity).map((d) => ({ title: d.title, url: nUrl(d.databaseId), note }));
+  const asSources = (entity: string, note: string) => ds(entity).map((d) => ({ title: d.title, url: notionUrl(d.databaseId), note }));
   const fact = (cat: Category) => facts.find((f) => f.category === cat);
   const meta = src.coverage === 'metadata-only';
   const out: SourceMapEntry[] = [];
@@ -47,7 +56,7 @@ export function buildSourceMap(bundle: RawBundle, entities: Entities, taskFields
   out.push({
     category: 'habits',
     status: entities.dailyLogs.length ? 'connected' : 'missing',
-    sources: logs.length ? asSources('dailyLog', `${entities.dailyLogs.length} days`) : [{ title: 'Build a Better Me', url: nUrl('3ed38b587685817cbbb1d66caef90823'), note: 'Defines 9 AM / 10 PM check-ins as page text' }],
+    sources: logs.length ? asSources('dailyLog', `${entities.dailyLogs.length} days`) : docSource(/build a better me/i, 'Defines 9 AM / 10 PM check-ins as page text'),
     note: entities.dailyLogs.length
       ? 'Checkbox columns become habits; check-ins drive streaks and the heatmap.'
       : 'No Daily Log database yet. Journal/check-ins live as page text and cannot be charted. A Daily Log DB (one row per day, checkbox per habit) is picked up automatically.',
@@ -79,31 +88,46 @@ export function buildSourceMap(bundle: RawBundle, entities: Entities, taskFields
     sources: fact('fitness') ? [{ title: fact('fitness')!.sourceTitle, url: fact('fitness')!.sourceUrl, note: 'Program page' }] : [],
     note: fact('fitness')?.text ?? 'No fitness program data.',
   });
-  out.push({ category: 'body', status: entities.health.some((h) => /weight|body_fat|waist/.test(h.metric)) ? 'connected' : 'missing', sources: [], note: 'Weight / body composition come from the health database.' });
+  const hasBody = entities.health.some((h) => /weight|body_fat|waist/.test(h.metric));
+  out.push({
+    category: 'body',
+    status: hasBody ? 'connected' : 'missing',
+    sources: hasBody ? asSources('health', 'body metrics') : [],
+    note: 'Weight / body composition come from the health database.',
+  });
+  const hasSleep = entities.health.some((h) => /sleep|hrv|recovery|resting_hr/.test(h.metric));
   out.push({
     category: 'sleep',
-    status: entities.health.some((h) => /sleep|hrv|recovery|resting_hr/.test(h.metric)) ? 'connected' : 'missing',
-    sources: [],
+    status: hasSleep ? 'connected' : 'missing',
+    sources: hasSleep ? asSources('health', 'sleep / recovery metrics') : [],
     note: fact('health')?.text ?? 'Sleep and recovery come from the health database or a wearable export.',
   });
   out.push({ category: 'development', status: 'missing', sources: [], note: 'No personal-development database found.' });
-  out.push({ category: 'milestones', status: 'missing', sources: [], note: 'No milestone records found; goal due dates will populate the timeline once goals exist.' });
+  const datedGoals = personalGoals.filter((g) => g.due != null);
+  out.push({
+    category: 'milestones',
+    status: datedGoals.length ? 'connected' : 'missing',
+    sources: datedGoals.length ? asSources('goal', `${datedGoals.length} dated goals`) : [],
+    note: datedGoals.length
+      ? `${datedGoals.length} dated personal goal${datedGoals.length === 1 ? '' : 's'} feed milestones.`
+      : 'No milestone records found; goal due dates will populate the timeline once goals exist.',
+  });
   out.push({
     category: 'automations',
-    status: entities.automations.length ? 'connected' : 'missing',
-    sources: [{ title: 'AI Execution Team — Connection & Handoffs', url: nUrl('3ec38b5876858182a056f0b7e2de2aa7'), note: 'Agent roster and handoffs (page text)' }],
-    note: entities.automations.length ? 'Automation registry connected.' : 'No Automation Registry database yet (proposed in the research handoff).',
+    status: 'missing',
+    sources: docSource(/ai execution team/i, 'Agent roster and handoffs (page text)'),
+    note: 'No Automation Registry database yet (proposed in the research handoff).',
   });
   out.push({
     category: 'finance',
     status: 'partial',
-    sources: [{ title: 'Credit Card Benefits Tracker', url: nUrl('8f041be0615e4cec82c49eccff7ab5d0'), note: 'Mapped; intentionally not on the personal dashboard in v1' }],
+    sources: dbSource(/credit card/i, 'Mapped; intentionally not on the personal dashboard in v1'),
     note: 'Finance data exists but is out of scope for v1.',
   });
   out.push({
     category: 'travel',
     status: 'partial',
-    sources: [{ title: 'Travel Packing List', url: nUrl('b5738b587685826e8419810af519df60'), note: 'Reference list' }],
+    sources: dbSource(/travel/i, 'Reference list'),
     note: 'Trip-related tasks appear under the Travel area.',
   });
   out.push({

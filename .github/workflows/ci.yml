@@ -30,17 +30,18 @@ jobs:
       - name: Install dependencies
         if: steps.nm-cache.outputs.cache-hit != 'true'
         run: npm ci
-      - name: Lint, typecheck, test, and build (parallel)
+      - name: Lint, typecheck, knip, test, and build (parallel)
         run: |
           set -u
           tmp="$(mktemp -d)"
           npm run lint > "$tmp/lint.log" 2>&1 & p_lint=$!
           npm run typecheck > "$tmp/typecheck.log" 2>&1 & p_typecheck=$!
+          npm run knip > "$tmp/knip.log" 2>&1 & p_knip=$!
           npm test > "$tmp/test.log" 2>&1 & p_test=$!
           npx vite build > "$tmp/build.log" 2>&1 & p_build=$!
 
           rc=0
-          for entry in "lint:$p_lint" "typecheck:$p_typecheck" "test:$p_test" "build:$p_build"; do
+          for entry in "lint:$p_lint" "typecheck:$p_typecheck" "knip:$p_knip" "test:$p_test" "build:$p_build"; do
             name="${entry%%:*}"
             pid="${entry##*:}"
             if wait "$pid"; then
