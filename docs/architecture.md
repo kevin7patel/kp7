@@ -108,7 +108,14 @@ a different saved build. The app's Reload buttons wait up to eight seconds for a
 update, then fall back to the saved page. Use `ReloadButton`, not
 `location.reload()`: Safari does not tell the worker that a visit is a reload.
 Chrome does, so its own reload also waits; in Safari a second one may be needed. Missing assets leave the old page
-in place. A complete build that crashes at runtime can still be cached.
-To recover, deploy a working build, then reload online (twice in Safari) or reopen after
-the background check finishes. If the worker itself fails, publish a corrected
+in place.
+
+A complete build that crashes at startup is saved like any other. An inline script
+in `index.html`, separate from the bundle, then shows a short message with a Reload
+button and reports the crash to the worker. The next open uses the last build that
+reported three seconds of normal running, while checks for a newer build continue.
+Only a reported crash causes this: closing early, a slow start or being offline
+does not. The crashed build is tried again after 24 hours, or replaced as soon as a
+different one is deployed. With no earlier build saved, the page comes from the network.
+A build that hangs without an error is not detected. If the worker itself fails, publish a corrected
 `sw.js` at the same URL. Avoid clearing site data because it holds the local key.
