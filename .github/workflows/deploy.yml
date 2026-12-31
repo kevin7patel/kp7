@@ -26,8 +26,17 @@ jobs:
     concurrency:
       group: gh-pages-branch
       cancel-in-progress: false
+      # Keep every waiting job. By default a newly queued sync cancels a waiting deploy.
+      queue: max
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # Only for the automatic first run: a manual run or a re-run may deliberately go back.
+      - name: Is a newer build already published?
+        id: newer
+        if: github.event_name == 'push' && github.run_attempt == 1
+        run: echo "superseded=$(bash scripts/deploy-superseded.sh "$GITHUB_SHA")" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -63,7 +72,9 @@ jobs:
           done
           rm -rf "$tmp"
           exit "$rc"
-      - run: bash scripts/publish-pages.sh app
+      - name: Publish the app to gh-pages
+        if: steps.newer.outputs.superseded != 'true'
+        run: bash scripts/publish-pages.sh app
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
