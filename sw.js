@@ -13,6 +13,11 @@ const SHELL = 'kp7-shell-v3';
 const DATA = 'kp7-data-v2'; // Holds the saved data across worker versions. Never rename with SHELL.
 const HOME = new URL('./', self.location.href).href;
 const INDEX = `${HOME}index.html`;
+// Two more entries in SHELL. A page reports when it has started (GOOD keeps that build's page) or crashed
+// at startup (CRASHED names its script). Only a reported crash brings GOOD back; silence never does.
+const GOOD = `${HOME}last-good.html`;
+const CRASHED = `${HOME}crashed.json`;
+const CRASH_RETRY_MS = 24 * 3600_000; // Then try the crashed build again, so one bad moment cannot pin an old one.
 const STATIC = ['manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'].map((p) => HOME + p);
 // Local preview and dev servers answer instantly and rebuild often: never show them a saved page first.
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(self.location.hostname);
@@ -59,7 +64,36 @@ async function networkFirst(request, cacheName, cacheKey) {
 
 const isHtml = (res) => (res.headers.get('content-type') ?? '').includes('text/html');
 const assetUrls = (html) => [...html.matchAll(/(?:src|href)="\.\/(assets\/[^"]+)"/g)].map((m) => HOME + m[1]);
-const savedPage = async () => (await caches.open(SHELL)).match(INDEX);
+const newestPage = async () => (await caches.open(SHELL)).match(INDEX);
+
+/** The page to open: the newest saved one, or the last good one if the newest crashed. None: ask the network. */
+async function savedPage() {
+  const cache = await caches.open(SHELL);
+  const [newest, mark] = await Promise.all([cache.match(INDEX), cache.match(CRASHED)]);
+  if (!newest || !mark) return newest;
+  const { script, at } = await mark.json();
+  if (Math.abs(Date.now() - at) > CRASH_RETRY_MS || !assetUrls(await newest.clone().text()).includes(script)) return newest;
+  const good = await cache.match(GOOD);
+  if (!good) return undefined;
+  const files = await Promise.all(assetUrls(await good.clone().text()).map((url) => cache.match(url)));
+  return files.every(Boolean) ? good : undefined;
+}
+
+/** `script` is the build file the reporting page runs. Reports from any other build than the saved ones are ignored. */
+async function pageReport(type, script) {
+  const cache = await caches.open(SHELL);
+  const [newest, good] = await Promise.all([INDEX, GOOD].map(async (url) => (await cache.match(url))?.text()));
+  const runs = (html) => assetUrls(html ?? '').includes(script);
+  if (type === 'kp7-started') {
+    if (runs(newest) && newest !== good) await cache.put(GOOD, new Response(newest, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
+    if (runs(newest)) await cache.delete(CRASHED);
+  } else if (runs(good)) {
+    // The build that used to work crashes as well, so the build is not the cause: go back to the newest.
+    await cache.delete(CRASHED);
+  } else if (runs(newest)) {
+    await cache.put(CRASHED, new Response(JSON.stringify({ script, at: Date.now() })));
+  }
+}
 
 // File names are content hashes, so any good copy is the right one; only a bad one is worth re-asking for.
 async function saveAsset(cache, url, signal) {
@@ -85,9 +119,12 @@ async function updateShell(cacheMode) {
     await Promise.all(assets.map((url) => saveAsset(cache, url, abort.signal)));
     const before = await (await cache.match(INDEX))?.text();
     if (before === html) return;
+    // With no build known to work, take the one being replaced, unless it crashed.
+    if (before && !(await cache.match(GOOD)) && !(await cache.match(CRASHED))) await cache.put(GOOD, await cache.match(INDEX));
+    const good = await (await cache.match(GOOD))?.text();
     await cache.put(INDEX, res);
-    // Keep the previous build too: another tab may still be running it.
-    const keep = new Set([...assets, ...assetUrls(before ?? '')]);
+    // Keep the previous build too, another tab may still be running it, and the one to go back to.
+    const keep = new Set([...assets, ...assetUrls(before ?? ''), ...assetUrls(good ?? '')]);
     const old = (await cache.keys()).filter((r) => r.url.startsWith(`${HOME}assets/`) && !keep.has(r.url));
     await Promise.all(old.map((r) => cache.delete(r))).catch(() => undefined);
   } finally {
@@ -123,7 +160,7 @@ async function openApp(request, replacesClientId) {
   try {
     return await fetch(request);
   } catch (err) {
-    const fallback = await savedPage();
+    const fallback = await newestPage();
     if (!fallback) throw err;
     return fallback;
   }
@@ -144,7 +181,7 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     const page = url.origin + url.pathname;
     if (page !== HOME && page !== INDEX) {
-      event.respondWith(fetch(req).catch(async (err) => (await savedPage()) ?? Promise.reject(err)));
+      event.respondWith(fetch(req).catch(async (err) => (await savedPage()) ?? (await newestPage()) ?? Promise.reject(err)));
       return;
     }
     event.respondWith(openApp(req, event.replacesClientId));
@@ -184,11 +221,15 @@ self.addEventListener('message', (event) => {
     event.waitUntil(refreshShell().then(() => event.ports[0]?.postMessage('done')));
     return;
   }
+  if (event.data?.type === 'kp7-started' || event.data?.type === 'kp7-crashed') {
+    event.waitUntil(pageReport(event.data.type, event.data.script).catch(() => undefined));
+    return;
+  }
   if (event.data !== 'kp7-shell?') return;
   event.waitUntil(
     (async () => {
       if (updating || Date.now() - updatedAt > RECHECK_MS) await refreshShell();
-      const saved = await savedPage();
+      const saved = (await savedPage()) ?? (await newestPage());
       if (saved) event.source?.postMessage({ type: 'kp7-shell', assets: assetUrls(await saved.text()) });
     })().catch(() => undefined),
   );
