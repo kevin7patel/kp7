@@ -29,6 +29,8 @@ export const dashboardConfig = {
     onFocusAfterMinutes: 2,
     /** Background re-fetch while the app stays open. */
     whileOpenEveryMinutes: 15,
+    /** Between those, ask only for the 64-byte content hash, and re-fetch when it changed. */
+    hashCheckEveryMinutes: 1,
   },
 
   /** Time-of-day buckets for Today (R3 pattern: Overdue / Today / Afternoon / Tonight). */

@@ -52,6 +52,15 @@ export async function fetchHmac(
   }
 }
 
+/**
+ * The cheap check between full refreshes: the published hash when it is not the one shown, else null.
+ * Offline, missing and malformed answers are null too; the full refresh is what reports those.
+ */
+export async function newerHash(shown: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  const h = await fetchHmac(fetchImpl);
+  return h && !h.fromCache && h.hmac !== shown ? h.hmac : null;
+}
+
 export interface FetchStrategyState {
   mode: 'plain' | 'encrypted' | null;
   hasPayload: boolean;

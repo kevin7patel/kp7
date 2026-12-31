@@ -423,6 +423,44 @@ savedCopy('overlapping-loads', {
   checks: { 'newer result stays': async (p) => /Synced · just now/.test(await pill(p)) },
 });
 
+// New data published while the app stays open: the hash check finds it, and costs nothing else.
+queue.push(async () => {
+  const ctx = await browser.newContext({ timezoneId: 'America/Chicago', serviceWorkers: 'block' });
+  const failures = [];
+  const seen = { hash: 0, payload: 0, github: 0 };
+  let site = { hash: 'a'.repeat(64), env: { ...OLD, contentHmac: 'a'.repeat(64) } };
+  try {
+    await ctx.addInitScript((k) => localStorage.setItem('kp7.dataKey', k), key);
+    await ctx.route('**/data/dashboard.json*', (r) => r.fulfill(notFound));
+    await ctx.route('**/data/content.hmac*', (r) => (seen.hash++, r.fulfill({ contentType: 'text/plain', body: site.hash })));
+    await ctx.route('**/data/dashboard.enc.json*', (r) => (seen.payload++, r.fulfill(json(site.env))));
+    await ctx.route('https://api.github.com/**', (r) => (seen.github++, r.fulfill(json({ workflow_runs: [] }))));
+    const page = await ctx.newPage();
+    await page.clock.install();
+    await page.goto(`${base}#/today`, { waitUntil: 'networkidle' });
+    const minutes = async (n) => {
+      for (let i = 0; i < n; i++) {
+        await page.clock.runFor(60_000);
+        await page.waitForTimeout(60); // real time for the intercepted requests
+      }
+    };
+    const expectSeen = (label, want) => JSON.stringify(seen) === JSON.stringify(want) || failures.push(`${label}: ${JSON.stringify(seen)}`);
+    await minutes(5);
+    expectSeen('unchanged data asks only for the hash', { hash: 5, payload: 1, github: 1 });
+    site = { hash: 'b'.repeat(64), env: site.env }; // the payload still lags its hash
+    await minutes(5);
+    expectSeen('a lagging payload is downloaded once', { hash: 11, payload: 2, github: 2 });
+    site = { hash: 'c'.repeat(64), env: { ...NEWER, contentHmac: 'c'.repeat(64) } };
+    await minutes(1);
+    if (!/Synced/.test(await pill(page))) failures.push('new data not shown within a minute');
+    expectSeen('new data is downloaded once', { hash: 13, payload: 3, github: 3 });
+    await page.screenshot({ path: `${out}/new-data-while-open.png` });
+  } finally {
+    await ctx.close();
+  }
+  return { name: 'new-data-while-open', ok: failures.length === 0, failures };
+});
+
 const results = [];
 let next = 0;
 await Promise.all(

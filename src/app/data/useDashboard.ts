@@ -9,7 +9,7 @@ import { DecryptError, decryptJson, isPlausibleKey, type DecryptFailure } from '
 import { deviceTimezone, minutesSince } from '../../shared/dates';
 import type { DashboardPayload } from '../../shared/types';
 import { demoPayload } from '../../metrics/demo';
-import { fetchDashboardResource } from './dashboardFetch';
+import { fetchDashboardResource, newerHash } from './dashboardFetch';
 import { dispatchSync, latestRun, waitForRun, type RunInfo } from './github';
 import { createLoadOrder, fetchWithSaved, keepFirstEnvelope, needsNewerApp, readSavedEnvelope } from './savedCopy';
 import { KEYS, store } from './storage';
@@ -151,10 +151,23 @@ export function useDashboard() {
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
     const timer = window.setInterval(() => document.visibilityState === 'visible' && void load({ silent: true }), dashboardConfig.refresh.whileOpenEveryMinutes * 60_000);
+    // Each published hash triggers one refresh, so a payload that lags its hash or cannot be
+    // read is not downloaded every minute. It never calls the rate-limited GitHub API itself.
+    let tried: string | null = null;
+    const checkHash = async () => {
+      const shown = lastHmacRef.current;
+      if (document.visibilityState !== 'visible' || !shown) return;
+      const found = await newerHash(shown);
+      if (!found || found === tried || lastHmacRef.current !== shown) return;
+      tried = found;
+      void load({ silent: true });
+    };
+    const hashTimer = window.setInterval(() => void checkHash(), dashboardConfig.refresh.hashCheckEveryMinutes * 60_000);
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
       window.clearInterval(timer);
+      window.clearInterval(hashTimer);
     };
   }, [load]);
 
