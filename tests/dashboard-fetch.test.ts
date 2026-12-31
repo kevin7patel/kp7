@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fetchDashboardResource, fetchHmac, shouldTryPlain, type FetchStrategyState } from '../src/app/data/dashboardFetch';
+import { fetchDashboardResource, fetchHmac, newerHash, shouldTryPlain, type FetchStrategyState } from '../src/app/data/dashboardFetch';
 import type { DashboardPayload, EncryptedEnvelope } from '../src/shared/types';
 
 const HMAC_A = 'a'.repeat(64);
@@ -293,5 +293,18 @@ describe('content hash stays bound to its own payload', () => {
     tab.site.encOffline = false;
     expect(await tab.load()).toMatchObject({ kind: 'encrypted', hmac: HMAC_B, fromCache: false });
     expect(tab.shown).toEqual(ENC_B);
+  });
+});
+
+describe('hash check between refreshes', () => {
+  const answer = (res: () => Response) => (async () => res()) as unknown as typeof fetch;
+
+  it('reports only a different hash that came from the network', async () => {
+    expect(await newerHash(HMAC_A, answer(() => textResponse(`${HMAC_B}\n`)))).toBe(HMAC_B);
+    expect(await newerHash(HMAC_A, answer(() => textResponse(HMAC_A.toUpperCase())))).toBeNull();
+    expect(await newerHash(HMAC_A, answer(() => textResponse(HMAC_B, 200, { 'x-kp7-from-cache': '1' })))).toBeNull();
+    expect(await newerHash(HMAC_A, answer(() => textResponse('<h1>404</h1>', 404)))).toBeNull();
+    expect(await newerHash(HMAC_A, answer(() => textResponse('<h1>login</h1>')))).toBeNull();
+    expect(await newerHash(HMAC_A, answer(() => { throw new TypeError('offline'); }))).toBeNull();
   });
 });
