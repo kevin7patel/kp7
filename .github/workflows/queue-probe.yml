@@ -1,0 +1,19 @@
+# Temporary: measures job-level queue behaviour. Removed before merge.
+name: Queue probe
+on:
+  push:
+    branches: [10wh/deploy-queue]
+permissions: {}
+jobs:
+  default:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
+    concurrency: { group: probe-default, cancel-in-progress: false }
+    steps: [{ run: sleep 10 }]
+  max:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
+    concurrency: { group: probe-max, cancel-in-progress: false, queue: max }
+    steps: [{ run: sleep 10 }]
