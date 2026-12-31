@@ -1,7 +1,7 @@
 /** The real public/sw.js against an in-memory Cache Storage and server. A saved page outlives a deploy, so a slip here is a blank app. */
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isOutdated } from '../src/app/data/appUpdate';
 
 const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
@@ -63,7 +63,7 @@ function worker(origin = HOME) {
   };
   const location = new URL('sw.js', origin);
   const self = { location, addEventListener: (t: string, f: (e: unknown) => void) => (on[t] = f), skipWaiting: async () => undefined, clients: { claim: async () => undefined } };
-  runInNewContext(source, { self, caches, fetch: fakeFetch, URL, Request, Response, Headers, AbortController, setTimeout, clearTimeout });
+  runInNewContext(source, { self, caches, fetch: fakeFetch, URL, Request, Response, Headers, AbortController, setTimeout, clearTimeout, Date: { now: () => Date.now() } });
   return async (type: string, extra: object = {}) => {
     const waits: Promise<unknown>[] = [];
     let answer: Promise<Response> | undefined;
@@ -75,6 +75,7 @@ function worker(origin = HOME) {
 }
 type Worker = ReturnType<typeof worker>;
 const visit = async (sw: Worker, over: object = {}) => (await sw('fetch', { request: { method: 'GET', mode: 'navigate', cache: 'default', url: HOME, ...over } }))!.text();
+const report = (sw: Worker, what: 'started' | 'crashed', n: number) => sw('message', { data: { type: `kp7-${what}`, script: `${HOME}assets/app-${n}.js` } });
 const shell = () => [...cache('kp7-shell-v3').map.keys()].filter((u) => !/icons|manifest/.test(u)).map((u) => u.slice(HOME.length)).sort();
 
 beforeEach(() => {
@@ -135,10 +136,11 @@ describe('service worker app shell', () => {
     deploy(2);
     await visit(sw);
     await visit(sw); // unchanged page: must not forget which build came before
-    expect(shell()).toEqual(['assets/app-1.css', 'assets/app-1.js', 'assets/app-2.css', 'assets/app-2.js', 'index.html']);
+    expect(shell()).toEqual(['assets/app-1.css', 'assets/app-1.js', 'assets/app-2.css', 'assets/app-2.js', 'index.html', 'last-good.html']);
+    await report(sw, 'started', 2);
     deploy(3);
     await visit(sw);
-    expect(shell()).toEqual(['assets/app-2.css', 'assets/app-2.js', 'assets/app-3.css', 'assets/app-3.js', 'index.html']);
+    expect(shell()).toEqual(['assets/app-2.css', 'assets/app-2.js', 'assets/app-3.css', 'assets/app-3.js', 'index.html', 'last-good.html']);
   });
 
   it('upgrades from the v2 worker: asks past the HTTP cache and carries the saved data over', async () => {
@@ -198,4 +200,89 @@ it('keeps explicit reloads independent across tabs', async () => {
   deploy(2);
   const res = await sw('fetch', { replacesClientId: 'B', request: { method: 'GET', mode: 'navigate', cache: 'no-cache', url: HOME } });
   expect(await res!.text()).toBe(page(2));
+});
+
+describe('a saved build that crashes at startup', () => {
+  /** Build 1 works, build 2 is saved and opened. */
+  const opened2 = async () => {
+    const sw = worker();
+    await sw('install');
+    await report(sw, 'started', 1);
+    deploy(2);
+    await visit(sw);
+    expect(await visit(sw)).toBe(page(2));
+    return sw;
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it('opens the last good build next, also offline and in a restarted worker, and offers no reload into the crash', async () => {
+    const sw = await opened2();
+    await report(sw, 'crashed', 2);
+    expect(await visit(sw)).toBe(page(1));
+    online = false;
+    const restarted = worker();
+    expect(await visit(restarted)).toBe(page(1));
+    const sent: { assets: string[] }[] = [];
+    await restarted('message', { data: 'kp7-shell?', source: { postMessage: (m: { assets: string[] }) => sent.push(m) } });
+    expect(isOutdated([`${HOME}assets/app-1.js`], sent[0]!.assets)).toBe(false);
+  });
+
+  it('picks up the fixed build, and skips a second crashing one without losing the good one', async () => {
+    const sw = await opened2();
+    await report(sw, 'crashed', 2);
+    deploy(3);
+    await visit(sw);
+    expect(await visit(sw)).toBe(page(3));
+    await report(sw, 'crashed', 3);
+    expect(await visit(sw)).toBe(page(1));
+    deploy(4);
+    expect(await visit(sw, { cache: 'no-cache' })).toBe(page(4));
+  });
+
+  it('never goes back without a crash report, however often a build is closed early', async () => {
+    const sw = await opened2();
+    for (let i = 0; i < 5; i++) expect(await visit(sw)).toBe(page(2));
+    await report(sw, 'crashed', 1); // an old tab
+    await report(sw, 'crashed', 9); // a build that is no longer saved
+    expect(await visit(sw)).toBe(page(2));
+    await report(sw, 'started', 1); // an old tab is no proof for build 2
+    await report(sw, 'crashed', 2);
+    expect(await visit(sw)).toBe(page(1));
+  });
+
+  it('keeps a build that has worked, even when it crashes later', async () => {
+    const sw = await opened2();
+    await report(sw, 'started', 2);
+    await report(sw, 'crashed', 2);
+    expect(await visit(sw)).toBe(page(2));
+  });
+
+  it('returns to the newest build when the old one crashes too, or after a day', async () => {
+    const sw = await opened2();
+    await report(sw, 'crashed', 2);
+    await report(sw, 'crashed', 1);
+    expect(await visit(sw)).toBe(page(2));
+    await report(sw, 'crashed', 2);
+    expect(await visit(sw)).toBe(page(1));
+    vi.useFakeTimers({ now: Date.now() + 25 * 3600_000, toFake: ['Date'] });
+    expect(await visit(sw)).toBe(page(2));
+  });
+
+  it('asks the network when no good build is saved or its files are gone, and falls back to the newest offline', async () => {
+    const sw = worker();
+    await sw('install');
+    await report(sw, 'crashed', 1);
+    deploy(2);
+    expect(await visit(sw)).toBe(page(2));
+    await report(sw, 'started', 2);
+    deploy(3);
+    await visit(sw);
+    await report(sw, 'crashed', 3);
+    cache('kp7-shell-v3').map.delete(`${HOME}assets/app-2.js`);
+    deploy(4);
+    delete server[`${HOME}assets/app-4.js`]; // not saved, but the network page is still the best answer
+    expect(await visit(sw)).toBe(page(4));
+    online = false;
+    expect(await visit(sw)).toBe(page(3));
+  });
 });

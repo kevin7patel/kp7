@@ -44,6 +44,23 @@ export async function reloadApp(): Promise<void> {
   }
 }
 
+const STARTED_AFTER_MS = 3_000;
+
+/**
+ * Tell the worker this build works, so it can come back if a later one crashes. A crash removes the
+ * whole app, which cancels the report; index.html reports the crash. A missed report is harmless.
+ */
+export function useReportStarted(settled: boolean): void {
+  useEffect(() => {
+    if (!settled) return;
+    const timer = setTimeout(() => {
+      const script = document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]')?.src;
+      if (script) navigator.serviceWorker?.controller?.postMessage({ type: 'kp7-started', script });
+    }, STARTED_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+}
+
 export function useUpdateReady(): boolean {
   const [ready, setReady] = useState(false);
   useEffect(() => {

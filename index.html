@@ -30,7 +30,53 @@
         } catch (e) {}
       })();
     </script>
+    <script>
+      // A build that fails to start must not leave a blank page. This runs apart from the app's own files.
+      // It tells the service worker, which then opens the last build that worked (public/sw.js, pageReport).
+      (function () {
+        var crashed = null;
+        // Ask for the worker each time: a new one can take over while this page is open.
+        var send = function (message, ports) {
+          var worker = navigator.serviceWorker && navigator.serviceWorker.controller;
+          if (worker) worker.postMessage(message, ports || []);
+          return !!worker;
+        };
+        window.addEventListener('error', function (e) {
+          var notLoaded = e.target && e.target.tagName === 'SCRIPT';
+          var file = notLoaded ? e.target.src : e.filename;
+          if (!file || file.indexOf('/assets/') < 0) return;
+          setTimeout(function () {
+            var root = document.getElementById('root');
+            if (!root || root.childElementCount) return;
+            document.getElementById('crash').hidden = false;
+            var script = document.querySelector('script[type="module"][src*="/assets/"]');
+            // A file that did not arrive says nothing about the build.
+            if (!script || notLoaded) return;
+            crashed = { type: 'kp7-crashed', script: script.src };
+            send(crashed);
+          }, 300);
+        }, true);
+        // Same steps as reloadApp() in src/app/data/appUpdate.ts: fetch the newest build first, then reload.
+        window.crashReload = function (button) {
+          button.disabled = true;
+          button.textContent = 'Reloading…';
+          var go = function () { location.reload(); };
+          setTimeout(go, 8000);
+          try {
+            var channel = new MessageChannel();
+            channel.port1.onmessage = go;
+            if (crashed) send(crashed); // The first report may have reached a worker that has been replaced.
+            if (!send('kp7-update', [channel.port2])) go();
+          } catch (e) { go(); }
+        };
+      })();
+    </script>
     <style>
+      #crash { max-width: 24rem; margin: 30vh auto 0; padding: 0 1.5rem; text-align: center; font: 16px/1.5 system-ui, sans-serif; color: #17202b; }
+      #crash button { min-height: 44px; padding: 0 1.5rem; border: 0; border-radius: 10px; font: inherit; font-weight: 600; background: #17202b; color: #fff; }
+      html[data-theme='dark'] #crash { color: #e8edf3; }
+      html[data-theme='dark'] #crash button { background: #e8edf3; color: #07090c; }
+      #root:not(:empty) ~ #crash { display: none; }
       html { background: #eef1f4; }
       @media (prefers-color-scheme: dark) { html:not([data-theme='light']) { background: #07090c; } }
       html[data-theme='dark'] { background: #07090c; }
@@ -38,6 +84,10 @@
   </head>
   <body>
     <div id="root"></div>
+    <div id="crash" role="alert" hidden>
+      <p><strong>The app could not start.</strong><br />Reload to try again or to open the last version that worked. This does not remove your data or unlock key.</p>
+      <button type="button" onclick="crashReload(this)">Reload</button>
+    </div>
     <noscript>This dashboard needs JavaScript.</noscript>
     <script type="module" src="/src/app/main.tsx"></script>
   </body>

@@ -5,7 +5,7 @@ import type { DashboardPayload } from '../shared/types';
 import { computeDashboard } from '../metrics';
 import { Icon } from './components/Icon';
 import { ReloadButton } from './components/ReloadButton';
-import { useUpdateReady } from './data/appUpdate';
+import { useReportStarted, useUpdateReady } from './data/appUpdate';
 import { KEYS, store } from './data/storage';
 import { syncView, useDashboard, type SyncView } from './data/useDashboard';
 import { fmtDateTime } from './format';
@@ -95,6 +95,7 @@ export function App() {
   };
   const [hiddenSnapshot, setHiddenSnapshot] = useState(() => store.get(KEYS.hideSnapshot));
   const { state } = dash;
+  useReportStarted(state.status !== 'loading');
   const view = syncView(state, now);
   const filtered = useMemo(() => (state.payload ? filterPayload(state.payload, area) : null), [state.payload, area]);
   const minuteKey = Math.floor(now.getTime() / 60_000);
